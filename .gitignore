@@ -1,0 +1,12 @@
+Cosmothon_2026_Dataset/
+outputs/
+exports/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+truesky/frontend/dist/
+.DS_Store
+*.fit
+*.fits
