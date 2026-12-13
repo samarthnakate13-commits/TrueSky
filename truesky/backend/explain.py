@@ -146,10 +146,16 @@ def build_explanations(
     # 3. Hot pixels card (Magenta)
     n_hp = cleaning.hot_pixels.count
     excused_hp = truth.audit.excused_hot_pixels_count
+    dark_hp = getattr(cleaning.hot_pixels, "dark_hot_count", 0)
+    hp_details: list[str] = []
+    if excused_hp > 0:
+        hp_details.append(f"Hot pixels fixed — not stars: {excused_hp}")
+    if dark_hp > 0:
+        hp_details.append(f"Master_Dark >5σ pixels also healed pre-debayer: {dark_hp}")
     if n_hp > 0:
         hp_word = _plural(n_hp, "hot pixel")
         hp_sentences = [
-            f"We fixed {n_hp} {hp_word} — tiny single-pixel bright dots caused when a camera sensor warms up.",
+            f"We fixed {n_hp} {hp_word} before debayering — tiny single-pixel dots caused when a sensor warms up.",
         ]
         if excused_hp > 0:
             hp_sentences.append(
@@ -166,9 +172,7 @@ def build_explanations(
             color="magenta",
             icon="crosshair",
             sentences=hp_sentences,
-            details=[
-                f"Hot pixels fixed — not stars: {excused_hp}"
-            ] if excused_hp > 0 else [],
+            details=hp_details,
         )
     )
 

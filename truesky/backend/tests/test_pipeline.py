@@ -163,4 +163,71 @@ def test_even_sky_explanation_and_absolute_changemap_alpha() -> None:
     assert 35 <= int(cm[10, 50, 2]) <= 55
 
 
+def test_raw_bayer_hot_pixels_removed_before_debayer_no_blobs(tmp_path: Path) -> None:
+    from astropy.io import fits
+    from truesky.backend.pipeline.hot_pixels import remove_hot_pixels_bayer
+    from truesky.backend.pipeline.loader import debayer_array
+    from truesky.backend.truthcheck.stars import detect_stars
+
+    h, w = 800, 1000
+    rng = np.random.default_rng(77)
+    raw = np.full((h, w), 0.05, dtype=np.float32)
+    raw += rng.normal(0.0, 0.004, size=(h, w)).astype(np.float32)
+
+    # Plant 40 real Gaussian stars (sigma >= 2.2 px -> large multi-pixel blobs)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    star_xy = []
+    for _ in range(40):
+        sx = float(rng.uniform(50, w - 50))
+        sy = float(rng.uniform(50, h - 50))
+        sig = float(rng.uniform(2.3, 3.0))
+        amp = float(rng.uniform(0.15, 0.45))
+        x0, x1 = max(0, int(sx - 12)), min(w, int(sx + 13))
+        y0, y1 = max(0, int(sy - 12)), min(h, int(sy + 13))
+        r2 = (xx[y0:y1, x0:x1] - sx) ** 2 + (yy[y0:y1, x0:x1] - sy) ** 2
+        raw[y0:y1, x0:x1] += amp * np.exp(-0.5 * r2 / (sig * sig))
+        star_xy.append([sx, sy])
+
+    # Plant 50 isolated single-pixel Bayer hot pixels well away from stars
+    star_arr = np.array(star_xy, dtype=np.float32)
+    hp_coords = []
+    while len(hp_coords) < 50:
+        hx = int(rng.integers(20, w - 20))
+        hy = int(rng.integers(20, h - 20))
+        if np.min(np.hypot(star_arr[:, 0] - hx, star_arr[:, 1] - hy)) < 25.0:
+            continue
+        if any(abs(px - hx) < 6 and abs(py - hy) < 6 for px, py in hp_coords):
+            continue
+        raw[hy, hx] += float(rng.uniform(0.35, 0.75))
+        hp_coords.append((hx, hy))
+
+    raw = np.clip(raw, 0.0, 1.0).astype(np.float32)
+    fits_path = tmp_path / "bayer_syn.fits"
+    hdr = fits.Header()
+    hdr["BAYERPAT"] = "RGGB"
+    fits.writeto(fits_path, raw, header=hdr, overwrite=True)
+
+    loaded = load_image(fits_path)
+    assert loaded.raw_bayer is not None
+
+    # Pre-fix baseline: debayering smears single hot pixels into 3x3 blobs detected by sep
+    rgb_smear = debayer_array(loaded.raw_bayer, "RGGB")
+    det_smear = detect_stars(rgb_smear)
+    assert int(np.count_nonzero(det_smear.raw_npix <= 12)) >= 40
+
+    # Fix on raw Bayer BEFORE debayering
+    hp_res = remove_hot_pixels_bayer(loaded.raw_bayer, sigma_thresh=8.0)
+    assert all(hp_res.mask[hy, hx] for hx, hy in hp_coords)
+    assert hp_res.count == 50
+
+    rgb_clean = debayer_array(hp_res.image, "RGGB")
+    det_clean = detect_stars(rgb_clean)
+    det_xy = np.column_stack([det_clean.x, det_clean.y])
+    hp_arr = np.array(hp_coords, dtype=np.float32)
+    dists, _ = cKDTree(det_xy).query(hp_arr, k=1)
+    surviving = int(np.count_nonzero(dists <= 3.0))
+    assert surviving == 0
+    assert int(np.count_nonzero(det_clean.raw_npix <= 12)) == 0
+
+
 

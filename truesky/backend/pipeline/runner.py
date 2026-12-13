@@ -16,9 +16,9 @@ import time
 import numpy as np
 from PIL import Image
 
-from .loader import LoadedImage, load_image
+from .loader import LoadedImage, debayer_array, load_image
 from .calibrate import CalibrationResult, calibrate_frame
-from .hot_pixels import HotPixelResult, remove_hot_pixels
+from .hot_pixels import HotPixelResult, remove_hot_pixels, remove_hot_pixels_bayer
 from .trails import TrailResult, remove_trails
 from .background import BackgroundResult, remove_background
 from .denoise import DenoiseResult, denoise_image
@@ -103,19 +103,44 @@ def run_cleaning_pipeline(
         )
 
     if cal_res.applied and cal_res.calibrated_rgb is not None:
-        # Compare hot pixel count before vs after calibration on the raw debayered vs calibrated frames
-        hp_before_cal = remove_hot_pixels(working_orig).count
+        # Count raw Bayer hot pixels before dark/flat calibration vs after pre-debayer fix
+        hp_before_cal = (
+            remove_hot_pixels_bayer(loaded.raw_bayer).count
+            if loaded.raw_bayer is not None
+            else remove_hot_pixels(working_orig).count
+        )
         cleaning_input = cal_res.calibrated_rgb
+        bayer_hp_mask = cal_res.bayer_hot_pixels_mask
+        dark_hp_count = cal_res.dark_hot_pixels_count
     else:
         hp_before_cal = None
-        cleaning_input = working_orig
+        if used_full_res and loaded.raw_bayer is not None and loaded.bayer_pattern:
+            # Fix hot pixels on raw Bayer sub-channels BEFORE debayering even without masters
+            hp_raw = remove_hot_pixels_bayer(loaded.raw_bayer)
+            cleaning_input = debayer_array(hp_raw.image, loaded.bayer_pattern)
+            bayer_hp_mask = hp_raw.mask
+            dark_hp_count = 0
+        else:
+            cleaning_input = working_orig
+            bayer_hp_mask = None
+            dark_hp_count = 0
 
     if on_step:
         on_step("Hot pixels")
-    hp_res = remove_hot_pixels(cleaning_input)
+    post_hp = remove_hot_pixels(cleaning_input)
+    if bayer_hp_mask is not None:
+        combined_mask = bayer_hp_mask | post_hp.mask
+        hp_res = HotPixelResult(
+            image=post_hp.image,
+            mask=combined_mask,
+            count=int(np.count_nonzero(combined_mask)),
+            dark_hot_count=dark_hp_count,
+        )
+    else:
+        hp_res = post_hp
     if cal_res.applied:
         cal_res.hot_pixels_before_cal = hp_before_cal
-        cal_res.hot_pixels_after_cal = hp_res.count
+        cal_res.hot_pixels_after_cal = cal_res.bayer_hot_pixels_count
 
     if on_step:
         on_step("Trails")

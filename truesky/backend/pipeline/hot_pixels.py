@@ -25,6 +25,7 @@ class HotPixelResult:
     image: np.ndarray       # Cleaned float32 image, same shape as input
     mask: np.ndarray        # 2D boolean mask (H, W) of fixed hot pixels
     count: int              # Number of hot pixels fixed
+    dark_hot_count: int = 0 # Master_Dark >5-sigma pixels included pre-debayer
 
 
 def _build_extended_source_exclusion(img: np.ndarray) -> np.ndarray:
@@ -103,6 +104,63 @@ def _detect_and_fix_channel(
     cleaned = ch.copy()
     cleaned[mask] = med3[mask]
     return cleaned, mask
+
+
+def build_dark_hot_pixel_mask(dark_2d: np.ndarray, sigma_thresh: float = 5.0) -> np.ndarray:
+    """
+    Build a hot-pixel boolean map from Master_Dark by flagging pixels
+    > sigma_thresh * sigma above median within each 2x2 Bayer sub-channel.
+    """
+    dark = dark_2d.astype(np.float32, copy=False)
+    mask = np.zeros(dark.shape[:2], dtype=bool)
+    for r in (0, 1):
+        for c in (0, 1):
+            sub = dark[r::2, c::2]
+            med = float(np.median(sub))
+            sigma = max(float(1.4826 * np.median(np.abs(sub - med))), 1e-6)
+            mask[r::2, c::2] = sub > (med + float(sigma_thresh) * sigma)
+    return mask
+
+
+def remove_hot_pixels_bayer(
+    raw_bayer: np.ndarray,
+    dark_hot_mask: np.ndarray | None = None,
+    sigma_thresh: float = 8.0,
+) -> HotPixelResult:
+    """
+    Detect and replace isolated hot pixels on raw 2D Bayer data BEFORE debayering,
+    operating inside each same-colour sub-channel so debayering cannot smear them
+    into 3x3 blobs. Replaces flagged pixels (plus any dark_hot_mask pixels) with
+    the 3x3 median of same-colour neighbours.
+    """
+    if raw_bayer.ndim != 2:
+        raise ValueError(f"Expected 2D raw Bayer mosaic, got shape {raw_bayer.shape}")
+
+    cleaned = raw_bayer.astype(np.float32, copy=True)
+    light_mask = np.zeros(raw_bayer.shape, dtype=bool)
+    dark_count = int(np.count_nonzero(dark_hot_mask)) if dark_hot_mask is not None else 0
+
+    for r in (0, 1):
+        for c in (0, 1):
+            sub = raw_bayer[r::2, c::2].astype(np.float32, copy=False)
+            excl = _build_extended_source_exclusion(sub)
+            sub_clean, sub_light_mask = _detect_and_fix_channel(
+                sub, excl, sigma_thresh=sigma_thresh
+            )
+            if dark_hot_mask is not None:
+                dark_sub = dark_hot_mask[r::2, c::2]
+                if np.any(dark_sub):
+                    med3_sub = cv2.medianBlur(sub, 3)
+                    sub_clean[dark_sub] = med3_sub[dark_sub]
+            cleaned[r::2, c::2] = sub_clean
+            light_mask[r::2, c::2] = sub_light_mask
+
+    return HotPixelResult(
+        image=cleaned,
+        mask=light_mask,
+        count=int(np.count_nonzero(light_mask)),
+        dark_hot_count=dark_count,
+    )
 
 
 def remove_hot_pixels(img: np.ndarray, sigma_thresh: float = 9.0) -> HotPixelResult:

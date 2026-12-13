@@ -16,6 +16,7 @@ import numpy as np
 from astropy.io import fits
 
 from .loader import LoadedImage, debayer_array, _normalize_fits_array
+from .hot_pixels import build_dark_hot_pixel_mask, remove_hot_pixels_bayer
 
 
 @dataclass
@@ -38,6 +39,9 @@ class CalibrationResult:
     hot_pixels_before_cal: int | None = None
     hot_pixels_after_cal: int | None = None
     dark_pedestal_removed: float = 0.0
+    bayer_hot_pixels_count: int = 0
+    bayer_hot_pixels_mask: np.ndarray | None = None
+    dark_hot_pixels_count: int = 0
     notes: str = ""
 
 
@@ -213,7 +217,15 @@ def calibrate_frame(
     clipped_pct = float(np.mean(calibrated_raw < 0.0) * 100.0)
     calibrated_raw = np.clip(calibrated_raw, 0.0, 1.0).astype(np.float32)
 
-    calibrated_rgb = debayer_array(calibrated_raw, loaded.bayer_pattern)
+    # Fix hot pixels on raw Bayer sub-channels (plus Master_Dark >5-sigma map) BEFORE debayering
+    dark_hot_mask = build_dark_hot_pixel_mask(dark, sigma_thresh=5.0)
+    hp_bayer = remove_hot_pixels_bayer(
+        calibrated_raw,
+        dark_hot_mask=dark_hot_mask,
+        sigma_thresh=8.0,
+    )
+
+    calibrated_rgb = debayer_array(hp_bayer.image, loaded.bayer_pattern)
     # Build 2D flat-norm map averaged across 2x2 Bayer blocks for audit lookup
     block_mean = 0.25 * (
         safe_flat[0::2, 0::2] + safe_flat[0::2, 1::2] + safe_flat[1::2, 0::2] + safe_flat[1::2, 1::2]
@@ -235,5 +247,8 @@ def calibrate_frame(
         vignetting_pct=round(vignetting_pct, 1),
         clipped_below_zero_pct=round(clipped_pct, 3),
         dark_pedestal_removed=dark_pedestal,
-        notes=bias_note,
+        bayer_hot_pixels_count=hp_bayer.count,
+        bayer_hot_pixels_mask=hp_bayer.mask,
+        dark_hot_pixels_count=hp_bayer.dark_hot_count,
+        notes=f"{bias_note}; fixed {hp_bayer.count} raw Bayer hot px (+{hp_bayer.dark_hot_count} Master_Dark >5σ) pre-debayer",
     )
