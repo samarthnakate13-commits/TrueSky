@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/homeupload.tsx","./src/components/processingview.tsx","./src/components/resultsview.tsx","./src/components/vantarings.tsx","./src/types/vanta.d.ts"],"version":"5.8.3"}
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/homeupload.tsx","./src/components/processingview.tsx","./src/components/resultsview.tsx"],"version":"5.8.3"}

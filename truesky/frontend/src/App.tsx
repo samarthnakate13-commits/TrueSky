@@ -124,7 +124,7 @@ export default function App() {
       <nav className="border-b border-[#2A2550]">
         <div
           className={`flex items-center justify-between py-4 ${
-            screen === 'results' ? 'px-8' : 'mx-auto max-w-6xl px-6'
+            screen === 'home' ? 'px-6 lg:px-16' : 'px-8'
           }`}
         >
           <button
