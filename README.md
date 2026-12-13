@@ -2,7 +2,17 @@
 
 **Clean the sky. Keep it true.**
 
-TrueSky is a beginner-friendly astrophotography cleaning and verification app built for the Cosmothon hackathon (organised by Cosmino, Pune). You upload a raw, FITS, or standard night-sky photo; TrueSky removes sensor defects, satellite trails, light-pollution glow, and background grain, then runs an automated **Truth Check** that verifies every star and nebula halo against your untouched original before explaining each change in plain English.
+TrueSky is a beginner-friendly astrophotography cleaning and verification app built for the Cosmothon hackathon (organised by Cosmino, Pune). You upload a raw, FITS, or standard night-sky photo; TrueSky removes sensor defects, satellite trails, light-pollution glow, and background grain, then runs an automated **Truth Check** that compares every star against the calibrated photo and flags any faint galaxy or nebula glow that was dimmed, before explaining each change in plain English.
+
+## Results (Cosmothon 2026 organiser data)
+| Test | Result |
+|---|---|
+| Truth Score, 40-photo M51 stack | 99.1 / 100 |
+| Stack stars backed by the 40 frames | 558 of 561 (3 flagged) |
+| Grain reduction from stacking | ~6× less |
+| Tamper test (5 fake + 5 dimmed stars planted) | 10 of 10 caught |
+| Single photos: M51 · M31 · Lagoon | 99.2 · 97.7 · 97.6 (one area flagged) |
+| GraXpert AI on one M51 photo | kept every star; faint glow dimmed ~1.3% — flagged |
 
 ---
 
@@ -10,7 +20,7 @@ TrueSky is a beginner-friendly astrophotography cleaning and verification app bu
 
 - **Original stays read-only:** Loaded pixel data is never modified; all Truth Check comparisons evaluate real linear data, never stretched previews.
 - **No fake data, no LLM guesses:** Every score, coordinate, overlay, and plain-language explanation card is computed directly from deterministic image measurements and templates.
-- **Honest verification:** If a star shifts, disappears, appears, or a faint galaxy/nebula halo is dimmed, TrueSky flags the exact coordinates rather than hiding them.
+- **Honest verification:** If a star disappears, appears, or changes brightness, or a faint galaxy/nebula halo is dimmed, TrueSky flags the exact coordinates rather than hiding them.
 
 ---
 
@@ -82,6 +92,12 @@ Download the official release (`3.0.2`, *Umbriel*) from [GitHub Releases](https:
 
 # GraXpert AI background method
 .venv/bin/python -m truesky.clean path/to/light.fits outputs/run1_ai --ai-background
+```
+
+### CLI (Multi-frame stacking)
+
+```bash
+.venv/bin/python -c "from truesky.backend.pipeline.stack import stack_frames; r = stack_frames('path/to/lights', calibration_dir='path/to/Calibration_frames', output_fits_path='outputs/stacked.fits'); print(r.frames_used, 'frames,', r.noise_improvement_factor, 'x less noise')"
 ```
 
 ### Web App (FastAPI + React)
