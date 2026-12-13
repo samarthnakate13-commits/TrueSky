@@ -67,6 +67,7 @@ class StackResult:
     min_coverage_frames: int = 0
     total_valid_samples: int = 0
     frame_scales: list[float] = field(default_factory=list)
+    tracked_frame_rejection_mask: np.ndarray | None = None
 
 
 def _get_peak_ram_mb() -> float:
@@ -207,6 +208,35 @@ def _compute_coverage_crop_box(coverage: np.ndarray, min_frames: int) -> tuple[i
     return y0, y1, x0, x1
 
 
+def _build_star_wing_footprint(ref_lum: np.ndarray, ref_bg_sigma: float) -> np.ndarray:
+    """
+    Build a boolean mask covering full star cores and outer PSF wings (sep 1.5-sigma
+    segmentation dilated 3 px) so seeing variations do not clip outer star flux,
+    while excluding thin long satellite trails (elongation a/b > 6 and npix > 200).
+    """
+    h, w = ref_lum.shape
+    sub, rms, _ = subtract_common_background(ref_lum)
+    err = max(float(rms), float(ref_bg_sigma), 1e-6)
+    sep.set_extract_pixstack(max(500000, h * w // 3))
+    sep.set_sub_object_limit(100000)
+    objs, segmap = sep.extract(
+        np.ascontiguousarray(sub, dtype=np.float32),
+        thresh=1.5,
+        err=err,
+        minarea=5,
+        deblend_cont=1.0,
+        segmentation_map=True,
+    )
+    clean_seg = segmap.copy()
+    for idx_obj, obj in enumerate(objs, start=1):
+        elong = float(obj["a"]) / max(float(obj["b"]), 0.5)
+        if elong > 6.0 and int(obj["npix"]) > 200:
+            clean_seg[segmap == idx_obj] = 0
+    mask_u8 = (clean_seg > 0).astype(np.uint8) * 255
+    mask_u8 = cv2.dilate(mask_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    return mask_u8 > 0
+
+
 def stack_frames(
     input_dir: str | Path,
     calibration_dir: str | Path | None = None,
@@ -217,6 +247,7 @@ def stack_frames(
     output_fits_path: str | Path | None = None,
     rejection_map_npy_path: str | Path | None = None,
     aligned_cube_out: np.ndarray | None = None,
+    track_frame_rejection: str | None = None,
 ) -> StackResult:
     """
     Calibrate, align via astroalign, and sigma-clip combine a folder of LIGHT frames.
@@ -277,6 +308,7 @@ def stack_frames(
         dtype=np.float32,
     )
     ref_bg_sigma = _estimate_bg_sigma(ref_img_rgb)
+    star_footprint = _build_star_wing_footprint(ref_lum, ref_bg_sigma)
 
     ref_det = detect_stars(ref_img_rgb)
     if len(ref_det.x) > 0:
@@ -411,10 +443,19 @@ def stack_frames(
                 f"Too few frames aligned successfully ({n_used}/{len(frame_paths)}). Skipped: {skipped}"
             )
 
-        # Pass 3: Tiled iterative sigma-clipped mean (default kappa = 3.5) with PSF protection
+        # Pass 3: Tiled iterative sigma-clipped mean (default kappa = 3.5) with full star-wing PSF guard
         stacked = np.zeros((ref_h, ref_w, 3), dtype=np.float32)
         rejection_map = np.zeros((ref_h, ref_w), dtype=np.uint16)
         coverage = np.zeros((ref_h, ref_w), dtype=np.uint16)
+        tracked_idx: int | None = None
+        if track_frame_rejection is not None:
+            for a_i, a_name in enumerate(aligned_names):
+                if track_frame_rejection in a_name:
+                    tracked_idx = a_i
+                    break
+        tracked_rej_mask = (
+            np.zeros((ref_h, ref_w), dtype=bool) if tracked_idx is not None else None
+        )
 
         for y0 in range(0, ref_h, tile_size):
             y1 = min(ref_h, y0 + tile_size)
@@ -426,6 +467,7 @@ def stack_frames(
                 coverage[y0:y1, x0:x1] = np.sum(finite_mask, axis=0).astype(np.uint16)
                 valid = finite_mask.copy()
                 has_nans = not bool(np.all(finite_mask))
+                tile_star_fp = star_footprint[y0:y1, x0:x1]
 
                 for it in range(max_iters):
                     if it == 0:
@@ -449,12 +491,15 @@ def stack_frames(
                                 pix_sig = np.nanstd(work, axis=0)
                         sigma = np.maximum(np.maximum(pix_sig, ref_bg_sigma), 1e-6)
 
-                    # Protect bright star cores whose per-frame jitter follows the scaled PSF (~25% seeing band)
+                    # Widen PSF guard across the full sep star/wing footprint (1.5σ dilated 3 px)
                     above_sky = np.maximum(center - ref_medians[None, None, :], 0.0)
-                    is_bright_star = np.any(above_sky > (10.0 * ref_bg_sigma), axis=2)
+                    star_wing_tol = np.maximum(
+                        np.maximum(5.0 * sigma, kappa * sigma),
+                        0.35 * above_sky,
+                    )
                     tol = np.where(
-                        is_bright_star[:, :, None],
-                        np.maximum(kappa * sigma, 0.25 * above_sky),
+                        tile_star_fp[:, :, None],
+                        star_wing_tol,
                         kappa * sigma,
                     )
                     outlier = np.abs(tile - center[None, :, :, :]) > tol[None, :, :, :]
@@ -479,6 +524,8 @@ def stack_frames(
 
                 rejected_here = np.sum(finite_mask & (~valid), axis=0)
                 rejection_map[y0:y1, x0:x1] = rejected_here.astype(np.uint16)
+                if tracked_rej_mask is not None and tracked_idx is not None:
+                    tracked_rej_mask[y0:y1, x0:x1] = finite_mask[tracked_idx] & (~valid[tracked_idx])
 
     if aligned_cube_out is None:
         del cube_mm  # Close memmap cleanly before tempdir cleanup
@@ -489,6 +536,11 @@ def stack_frames(
     stacked = np.ascontiguousarray(stacked[cy0:cy1, cx0:cx1, :], dtype=np.float32)
     rejection_map = np.ascontiguousarray(rejection_map[cy0:cy1, cx0:cx1], dtype=np.uint16)
     ref_cropped = np.ascontiguousarray(ref_img_rgb[cy0:cy1, cx0:cx1, :], dtype=np.float32)
+    tracked_cropped = (
+        np.ascontiguousarray(tracked_rej_mask[cy0:cy1, cx0:cx1], dtype=bool)
+        if tracked_rej_mask is not None
+        else None
+    )
     total_valid_samples = int(np.sum(coverage[cy0:cy1, cx0:cx1]))
     crop_bg_sigma = _estimate_bg_sigma(ref_cropped)
 
@@ -535,4 +587,5 @@ def stack_frames(
         min_coverage_frames=min_cov_frames,
         total_valid_samples=total_valid_samples,
         frame_scales=frame_scales,
+        tracked_frame_rejection_mask=tracked_cropped,
     )
