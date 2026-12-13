@@ -26,7 +26,7 @@ import sep
 
 from .calibrate import CalibrationResult, calibrate_frame
 from .loader import FITS_EXTENSIONS, RAW_EXTENSIONS, STANDARD_EXTENSIONS, load_image, to_luminance
-from truesky.backend.truthcheck.stars import detect_stars
+from truesky.backend.truthcheck.stars import detect_stars, subtract_common_background
 
 
 SUPPORTED_STACK_EXTENSIONS = FITS_EXTENSIONS | RAW_EXTENSIONS | STANDARD_EXTENSIONS
@@ -63,6 +63,10 @@ class StackResult:
     elapsed_seconds: float = 0.0
     peak_ram_mb: float = 0.0
     calibration_applied_count: int = 0
+    crop_box: tuple[int, int, int, int] | None = None  # (y0, y1, x0, x1) >= 80% coverage
+    min_coverage_frames: int = 0
+    total_valid_samples: int = 0
+    frame_scales: list[float] = field(default_factory=list)
 
 
 def _get_peak_ram_mb() -> float:
@@ -116,27 +120,100 @@ def _ensure_rgb_shape(arr: np.ndarray) -> np.ndarray:
     return arr[:, :, :3]
 
 
-def _sky_match_to_ref(
+def _scale_and_sky_match_to_ref(
     img_rgb: np.ndarray,
     valid_mask: np.ndarray,
     ref_medians: np.ndarray,
+    scale: float = 1.0,
 ) -> np.ndarray:
-    """Shift each channel additively so changing sky brightness matches reference before clipping."""
+    """Apply multiplicative flux scale and additive sky offset to match reference frame."""
     out = img_rgb.copy()
     for c in range(3):
         vals = out[:, :, c][valid_mask]
         if vals.size > 0:
             med_c = float(np.median(vals))
-            out[:, :, c] = np.clip(out[:, :, c] + (float(ref_medians[c]) - med_c), 0.0, 1.0)
+            out[:, :, c] = np.clip((out[:, :, c] - med_c) * float(scale) + float(ref_medians[c]), 0.0, 1.0)
     return out
+
+
+def _estimate_photometric_scale(
+    aligned_rgb: np.ndarray,
+    valid_mask: np.ndarray,
+    ref_bright_xy: np.ndarray,
+    ref_bright_flux: np.ndarray,
+) -> float:
+    """Measure multiplicative transparency scale relative to reference using bright stars."""
+    if len(ref_bright_xy) < 5:
+        return 1.0
+    lum = np.ascontiguousarray(to_luminance(aligned_rgb), dtype=np.float32)
+    h, w = lum.shape
+    sub, _, _ = subtract_common_background(lum)
+    # Keep stars fully inside valid overlap with 5 px margin
+    ix = np.clip(np.round(ref_bright_xy[:, 0]).astype(np.int32), 0, w - 1)
+    iy = np.clip(np.round(ref_bright_xy[:, 1]).astype(np.int32), 0, h - 1)
+    inside = (ix >= 6) & (ix < w - 6) & (iy >= 6) & (iy < h - 6) & valid_mask[iy, ix]
+    if int(np.count_nonzero(inside)) < 5:
+        return 1.0
+    xs = ref_bright_xy[inside, 0].astype(np.float64)
+    ys = ref_bright_xy[inside, 1].astype(np.float64)
+    rflux = ref_bright_flux[inside]
+    aflux, _, _ = sep.sum_circle(sub, xs, ys, 4.0, subpix=5)
+    ok = np.isfinite(aflux) & (aflux > 1e-4)
+    if int(np.count_nonzero(ok)) < 5:
+        return 1.0
+    scale = float(np.median(rflux[ok] / aflux[ok]))
+    if not np.isfinite(scale):
+        return 1.0
+    return float(np.clip(scale, 0.75, 1.35))
+
+
+def _compute_coverage_crop_box(coverage: np.ndarray, min_frames: int) -> tuple[int, int, int, int]:
+    """Find largest rectangular bounding crop covered by >= min_frames exposures."""
+    h, w = coverage.shape
+    mask = coverage >= min_frames
+    if not np.any(mask):
+        return 0, h, 0, w
+    # Iteratively trim rows/cols that have < 100% coverage so every pixel inside meets >= min_frames
+    y0, y1, x0, x1 = 0, h, 0, w
+    ys_any, xs_any = np.where(mask)
+    y0, y1 = int(ys_any.min()), int(ys_any.max()) + 1
+    x0, x1 = int(xs_any.min()), int(xs_any.max()) + 1
+    while y0 < y1 and x0 < x1:
+        sub = mask[y0:y1, x0:x1]
+        if bool(np.all(sub)):
+            break
+        top_bad = int(np.count_nonzero(~sub[0, :]))
+        bot_bad = int(np.count_nonzero(~sub[-1, :]))
+        left_bad = int(np.count_nonzero(~sub[:, 0]))
+        right_bad = int(np.count_nonzero(~sub[:, -1]))
+        # Prefer trimming whichever outer edge has the highest fraction of uncovered pixels
+        fractions = [
+            (top_bad / max(1, x1 - x0), "top"),
+            (bot_bad / max(1, x1 - x0), "bot"),
+            (left_bad / max(1, y1 - y0), "left"),
+            (right_bad / max(1, y1 - y0), "right"),
+        ]
+        _, side = max(fractions, key=lambda t: t[0])
+        if side == "top":
+            y0 += 1
+        elif side == "bot":
+            y1 -= 1
+        elif side == "left":
+            x0 += 1
+        else:
+            x1 -= 1
+    if y1 <= y0 or x1 <= x0:
+        return 0, h, 0, w
+    return y0, y1, x0, x1
 
 
 def stack_frames(
     input_dir: str | Path,
     calibration_dir: str | Path | None = None,
-    kappa: float = 3.0,
+    kappa: float = 3.5,
     max_iters: int = 3,
-    tile_size: int = 256,
+    tile_size: int = 128,
+    min_coverage_frac: float = 0.80,
     output_fits_path: str | Path | None = None,
     rejection_map_npy_path: str | Path | None = None,
     aligned_cube_out: np.ndarray | None = None,
@@ -201,9 +278,27 @@ def stack_frames(
     )
     ref_bg_sigma = _estimate_bg_sigma(ref_img_rgb)
 
-    # Pass 2: Calibrate and align every frame into a disk-backed float32 memmap (low RAM)
+    ref_det = detect_stars(ref_img_rgb)
+    if len(ref_det.x) > 0:
+        ix_r = np.clip(np.round(ref_det.x).astype(np.int32), 0, ref_w - 1)
+        iy_r = np.clip(np.round(ref_det.y).astype(np.int32), 0, ref_h - 1)
+        peaks_r = ref_lum[iy_r, ix_r]
+        good_r = (peaks_r < 0.70) & (ref_det.raw_npix >= 10)
+        if np.any(good_r):
+            order_r = np.argsort(ref_det.flux[good_r])[::-1][:80]
+            ref_bright_xy = np.column_stack([ref_det.x[good_r][order_r], ref_det.y[good_r][order_r]])
+            ref_bright_flux = ref_det.flux[good_r][order_r].astype(np.float64)
+        else:
+            ref_bright_xy = np.zeros((0, 2), dtype=np.float32)
+            ref_bright_flux = np.zeros(0, dtype=np.float64)
+    else:
+        ref_bright_xy = np.zeros((0, 2), dtype=np.float32)
+        ref_bright_flux = np.zeros(0, dtype=np.float64)
+
+    # Pass 2: Calibrate, align, and normalize (scale + offset) every frame into memmap
     skipped: list[SkippedFrame] = []
     aligned_names: list[str] = []
+    frame_scales: list[float] = []
     cal_applied_count = 0
 
     with tempfile.TemporaryDirectory(prefix="truesky_stack_") as tmpdir:
@@ -238,6 +333,7 @@ def stack_frames(
 
                 if idx == ref_idx:
                     aligned_rgb = img_rgb.astype(np.float32, copy=True)
+                    frame_scales.append(1.0)
                 else:
                     src_lum = np.ascontiguousarray(to_luminance(img_rgb), dtype=np.float32)
                     tform, (src_pts, _) = aa.find_transform(
@@ -286,8 +382,20 @@ def stack_frames(
                             SkippedFrame(fpath.name, "Insufficient overlap with reference (<25%)")
                         )
                         continue
-                    aligned_rgb = _sky_match_to_ref(aligned_rgb, valid_mask, ref_medians)
+                    flux_scale = _estimate_photometric_scale(
+                        aligned_rgb,
+                        valid_mask,
+                        ref_bright_xy,
+                        ref_bright_flux,
+                    )
+                    aligned_rgb = _scale_and_sky_match_to_ref(
+                        aligned_rgb,
+                        valid_mask,
+                        ref_medians,
+                        scale=flux_scale,
+                    )
                     aligned_rgb[footprint, :] = np.nan
+                    frame_scales.append(round(flux_scale, 4))
 
                 cube_mm[n_used] = aligned_rgb
                 aligned_names.append(fpath.name)
@@ -303,24 +411,24 @@ def stack_frames(
                 f"Too few frames aligned successfully ({n_used}/{len(frame_paths)}). Skipped: {skipped}"
             )
 
-        # Pass 3: Tiled iterative sigma-clipped mean (kappa = 3)
+        # Pass 3: Tiled iterative sigma-clipped mean (default kappa = 3.5) with PSF protection
         stacked = np.zeros((ref_h, ref_w, 3), dtype=np.float32)
         rejection_map = np.zeros((ref_h, ref_w), dtype=np.uint16)
+        coverage = np.zeros((ref_h, ref_w), dtype=np.uint16)
 
         for y0 in range(0, ref_h, tile_size):
             y1 = min(ref_h, y0 + tile_size)
             for x0 in range(0, ref_w, tile_size):
                 x1 = min(ref_w, x0 + tile_size)
-                # Shape (n_used, th, tw, 3) -> ~30 MB per tile
+                # Shape (n_used, th, tw, 3) -> ~8 MB per 128x128 tile
                 tile = np.array(cube_mm[:n_used, y0:y1, x0:x1, :], dtype=np.float32)
                 finite_mask = ~np.isnan(tile[:, :, :, 0])  # (n_used, th, tw)
+                coverage[y0:y1, x0:x1] = np.sum(finite_mask, axis=0).astype(np.uint16)
                 valid = finite_mask.copy()
                 has_nans = not bool(np.all(finite_mask))
 
                 for it in range(max_iters):
                     if it == 0:
-                        # Robust MAD sigma on iter 1 prevents trails from inflating std;
-                        # floor by global reference background sigma so tiles stay seamless.
                         if not has_nans and bool(np.all(valid)):
                             center = np.median(tile, axis=0)
                             mad = np.median(np.abs(tile - center[None, :, :, :]), axis=0)
@@ -341,7 +449,15 @@ def stack_frames(
                                 pix_sig = np.nanstd(work, axis=0)
                         sigma = np.maximum(np.maximum(pix_sig, ref_bg_sigma), 1e-6)
 
-                    outlier = np.abs(tile - center[None, :, :, :]) > (kappa * sigma[None, :, :, :])
+                    # Protect bright star cores whose per-frame jitter follows the scaled PSF (~25% seeing band)
+                    above_sky = np.maximum(center - ref_medians[None, None, :], 0.0)
+                    is_bright_star = np.any(above_sky > (10.0 * ref_bg_sigma), axis=2)
+                    tol = np.where(
+                        is_bright_star[:, :, None],
+                        np.maximum(kappa * sigma, 0.25 * above_sky),
+                        kappa * sigma,
+                    )
+                    outlier = np.abs(tile - center[None, :, :, :]) > tol[None, :, :, :]
                     any_ch_outlier = np.any(outlier, axis=3)
                     new_valid = valid & (~any_ch_outlier)
 
@@ -367,8 +483,17 @@ def stack_frames(
     if aligned_cube_out is None:
         del cube_mm  # Close memmap cleanly before tempdir cleanup
 
+    # Crop borders to pixels covered by >= 80% of frames so edge artifacts disappear
+    min_cov_frames = max(1, int(np.ceil(float(min_coverage_frac) * float(n_used))))
+    cy0, cy1, cx0, cx1 = _compute_coverage_crop_box(coverage, min_cov_frames)
+    stacked = np.ascontiguousarray(stacked[cy0:cy1, cx0:cx1, :], dtype=np.float32)
+    rejection_map = np.ascontiguousarray(rejection_map[cy0:cy1, cx0:cx1], dtype=np.uint16)
+    ref_cropped = np.ascontiguousarray(ref_img_rgb[cy0:cy1, cx0:cx1, :], dtype=np.float32)
+    total_valid_samples = int(np.sum(coverage[cy0:cy1, cx0:cx1]))
+    crop_bg_sigma = _estimate_bg_sigma(ref_cropped)
+
     stack_bg_sigma = _estimate_bg_sigma(stacked)
-    noise_factor = round(ref_bg_sigma / max(stack_bg_sigma, 1e-7), 2)
+    noise_factor = round(crop_bg_sigma / max(stack_bg_sigma, 1e-7), 2)
 
     if output_fits_path is not None:
         out_p = Path(output_fits_path)
@@ -389,7 +514,7 @@ def stack_frames(
     return StackResult(
         stacked_image=stacked,
         rejection_map=rejection_map,
-        reference_image=ref_img_rgb,
+        reference_image=ref_cropped,
         reference_filename=ref_path.name,
         reference_star_count=ref_stars_count,
         reference_fwhm_px=ref_fwhm,
@@ -400,10 +525,14 @@ def stack_frames(
         aligned_filenames=aligned_names,
         total_rejected_pixels=int(np.sum(rejection_map)),
         pixels_with_any_rejection=int(np.count_nonzero(rejection_map > 0)),
-        noise_sigma_single=round(ref_bg_sigma, 6),
+        noise_sigma_single=round(crop_bg_sigma, 6),
         noise_sigma_stack=round(stack_bg_sigma, 6),
         noise_improvement_factor=noise_factor,
         elapsed_seconds=elapsed,
         peak_ram_mb=_get_peak_ram_mb(),
         calibration_applied_count=cal_applied_count,
+        crop_box=(cy0, cy1, cx0, cx1),
+        min_coverage_frames=min_cov_frames,
+        total_valid_samples=total_valid_samples,
+        frame_scales=frame_scales,
     )

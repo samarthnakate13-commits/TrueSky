@@ -128,9 +128,10 @@ def test_multi_frame_stacking_rejects_trail_and_invents_no_stars(tmp_path: Path)
         res = stack_frames(
             input_dir=lights_dir,
             calibration_dir=None,
-            kappa=3.0,
+            kappa=3.5,
             max_iters=3,
-            tile_size=256,
+            tile_size=128,
+            min_coverage_frac=0.80,
             output_fits_path=tmp_path / "stacked.fits",
             rejection_map_npy_path=tmp_path / "rejection.npy",
             aligned_cube_out=aligned_cube,
@@ -140,6 +141,9 @@ def test_multi_frame_stacking_rejects_trail_and_invents_no_stars(tmp_path: Path)
         assert res.frames_skipped == 0
         assert res.peak_ram_mb < 4096.0
         assert res.noise_sigma_stack < res.noise_sigma_single * 0.45
+        assert res.crop_box is not None
+        cy0, cy1, cx0, cx1 = res.crop_box
+        assert res.stacked_image.shape == (cy1 - cy0, cx1 - cx0, 3)
         assert (tmp_path / "stacked.fits").exists()
         assert (tmp_path / "rejection.npy").exists()
 
@@ -148,10 +152,11 @@ def test_multi_frame_stacking_rejects_trail_and_invents_no_stars(tmp_path: Path)
         trails_left = remove_trails(res.stacked_image)
         assert trails_left.count == 0
 
-        # Stacking audit & check against planted ground-truth stars
+        # Stacking audit on cropped stack & cropped aligned frames
+        cropped_cube = aligned_cube[: res.frames_used, cy0:cy1, cx0:cx1, :]
         audit = audit_stacked_stars(
             stacked_image=res.stacked_image,
-            aligned_cube=aligned_cube,
+            aligned_cube=cropped_cube,
             n_aligned=res.frames_used,
             ref_star_count=res.reference_star_count,
         )
@@ -159,7 +164,7 @@ def test_multi_frame_stacking_rejects_trail_and_invents_no_stars(tmp_path: Path)
         assert audit.confirmed_count == audit.stack_star_count
         assert audit.flagged_count == 0
 
-        # Verify zero invented stars relative to shifted true star coordinates of reference frame
+        # Verify zero invented stars relative to shifted & cropped true star coordinates
         ref_idx_num = int(res.reference_filename.split("_")[1].split(".")[0])
         rdx, rdy, rang = shifts[ref_idx_num]
         rrad = np.deg2rad(rang)
@@ -167,8 +172,8 @@ def test_multi_frame_stacking_rejects_trail_and_invents_no_stars(tmp_path: Path)
         sx = star_xy[:, 0] - width * 0.5
         sy = star_xy[:, 1] - height * 0.5
         ref_truth_xy = np.column_stack([
-            width * 0.5 + rdx + (sx * rcos - sy * rsin),
-            height * 0.5 + rdy + (sx * rsin + sy * rcos),
+            width * 0.5 + rdx + (sx * rcos - sy * rsin) - cx0,
+            height * 0.5 + rdy + (sx * rsin + sy * rcos) - cy0,
         ])
 
         stack_det = detect_stars(res.stacked_image)
