@@ -15,7 +15,7 @@ from scipy.spatial import cKDTree
 from truesky.backend.pipeline.stack import stack_frames
 from truesky.backend.pipeline.trails import remove_trails
 from truesky.backend.truthcheck.stars import detect_stars
-from truesky.backend.truthcheck.stack_audit import audit_stacked_stars
+from truesky.backend.truthcheck.stack_audit import audit_stacked_stars, measure_forced_frame_support
 from truesky.backend.tests.synthetic import _draw_line_mask
 
 
@@ -181,3 +181,23 @@ def test_multi_frame_stacking_rejects_trail_and_invents_no_stars(tmp_path: Path)
         dists_to_truth, _ = cKDTree(ref_truth_xy).query(det_xy, k=1)
         invented = int(np.count_nonzero(dists_to_truth > 2.5))
         assert invented == 0
+
+        # Negative control on random empty-sky spots (>= 15 px from stars): false positives < 5%
+        crop_h, crop_w = res.stacked_image.shape[:2]
+        star_tree = cKDTree(det_xy)
+        rng_neg = np.random.default_rng(77)
+        neg_pts = []
+        while len(neg_pts) < len(det_xy):
+            rx = float(rng_neg.uniform(20.0, crop_w - 20.0))
+            ry = float(rng_neg.uniform(20.0, crop_h - 20.0))
+            d, _ = star_tree.query([rx, ry], k=1)
+            if d >= 15.0:
+                neg_pts.append((rx, ry))
+        neg_arr = np.array(neg_pts, dtype=np.float64)
+        neg_passed, _ = measure_forced_frame_support(
+            xs=neg_arr[:, 0],
+            ys=neg_arr[:, 1],
+            aligned_cube=cropped_cube,
+            n_aligned=res.frames_used,
+        )
+        assert neg_passed < max(2, int(0.05 * len(neg_pts)))
