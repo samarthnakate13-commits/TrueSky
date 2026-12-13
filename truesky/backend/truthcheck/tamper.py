@@ -1,7 +1,7 @@
 """
 Tamper test for TrueSky Truth Check.
 
-Proves the Truth Check actually detects tampering rather than rubber-stamping:
+Tests the Truth Check actually detects tampering rather than rubber-stamping:
 takes the cleaned linear image, injects 5 fake Gaussian stars at deterministic
 random positions, dims 5 real stars by 80%, and runs Truth Check against the
 original star list to verify all 5 fake stars and all 5 dimmed stars are caught.

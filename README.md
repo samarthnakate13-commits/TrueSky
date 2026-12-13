@@ -6,7 +6,7 @@ TrueSky is a beginner-friendly astrophotography cleaning and verification app bu
 
 ---
 
-## Core Guarantees
+## Core Rules
 
 - **Original stays read-only:** Loaded pixel data is never modified; all Truth Check comparisons evaluate real linear data, never stretched previews.
 - **No fake data, no LLM guesses:** Every score, coordinate, overlay, and plain-language explanation card is computed directly from deterministic image measurements and templates.
@@ -32,7 +32,7 @@ TrueSky is a beginner-friendly astrophotography cleaning and verification app bu
 - **Star Audit (`stars.py`, `audit.py`):** Runs `sep.extract` with identical background-subtraction settings (`sep.Background`, box `shape // 16`, `5σ`, `minarea=5`) before and after cleaning, matching stars within `2 px` via `cKDTree` and separately reporting stars under trails and excised single-pixel hot pixels.
 - **Residual Check (`residual.py`):** Examines `(before − after − smooth_background)` outside trail/hot-pixel masks at `5 × before_rms` for accidentally removed stars, and smooths with a `15 px` Gaussian (`> 3σ`) to catch faint galaxy/nebula halos reduced by background removal.
 - **Stack Confirmation (`stack_audit.py`):** Measures local-sky-subtracted (`bkgann=(8, 14)`) forced aperture photometry at every stacked star position across aligned frames, requiring ≥ 80% frame coverage and `mean_flux > 3 × stderr`.
-- **Change Map, Score & Tamper Test (`changemap.py`, `score.py`, `tamper.py`):** Renders color-coded overlays (blue glow, yellow trail, magenta hot pixels, green denoise), computes `score = 100 × kept / (kept + removed + invented) − 5 × residual_stars`, and proves sensitivity by injecting 5 synthetic stars and dimming 5 real stars by 80%.
+- **Change Map, Score & Tamper Test (`changemap.py`, `score.py`, `tamper.py`):** Renders color-coded overlays (blue glow, yellow trail, magenta hot pixels, green denoise), computes `score = 100 × kept / (kept + removed + invented) − 5 × residual_stars`, and tests sensitivity by injecting 5 synthetic stars and dimming 5 real stars by 80%.
 
 ---
 
@@ -55,7 +55,7 @@ npm install
 
 ### 3. Optional AI Background Extraction (GraXpert `3.0.2`)
 
-GraXpert is distributed as a standalone desktop/CLI application rather than a PyPI `pip` package. TrueSky runs cleanly in **Classic** mode without it; if **AI (GraXpert)** is selected when GraXpert or its model is absent, TrueSky explicitly falls back to Classic and labels the output `"Background: classic method (AI not available)"`.
+GraXpert is a separate GPL-3.0 app and is not bundled (nor published as a PyPI `pip` package). TrueSky runs cleanly in **Classic** mode without it; if **AI (GraXpert)** is selected when GraXpert or its model is absent, TrueSky explicitly falls back to Classic and labels the output `"Background: classic method (AI not available)"`.
 
 Download the official release (`3.0.2`, *Umbriel*) from [GitHub Releases](https://github.com/Steffenhir/GraXpert/releases/tag/3.0.2):
 
@@ -107,6 +107,12 @@ HOME=/tmp .venv/bin/pytest -v truesky/backend/tests
 
 ---
 
+## Sample Data
+
+The Cosmothon 2026 dataset is not included. It belongs to the organisers. The sample buttons need it locally; uploads and `sample_inputs/hubble_deep_field.png` work without it.
+
+---
+
 ## Known Limitations
 
 - **Single-image trail filling is an estimate:** Satellite trails filled via `cv2.inpaint` + matched sky noise in a single frame cannot recover true stars behind the streak; those pixels stay marked yellow and are excluded from star-preservation counts ("Under satellite trail — cannot verify"). Multi-frame stacking is needed to replace trails with real photons from uncontaminated frames.
@@ -115,7 +121,9 @@ HOME=/tmp .venv/bin/pytest -v truesky/backend/tests
 
 ---
 
-## Credits
+## License & Credits
 
-- **AI background model by GraXpert (GPL-3.0)** — [github.com/Steffenhir/GraXpert](https://github.com/Steffenhir/GraXpert)
+- **TrueSky:** MIT License ([LICENSE](LICENSE)) — Copyright (c) 2026 Samarth Nakate.
+- **Sample sky image (`hubble_deep_field.png`):** NASA/ESA Hubble Deep Field (public domain).
+- **AI background model by GraXpert (GPL-3.0)** — [github.com/Steffenhir/GraXpert](https://github.com/Steffenhir/GraXpert) (GraXpert is a separate GPL-3.0 app and is not bundled).
 - Built with `astropy`, `photutils`, `sep`, `astroalign`, `rawpy`, `scikit-image`, `OpenCV`, `FastAPI`, and `React`.

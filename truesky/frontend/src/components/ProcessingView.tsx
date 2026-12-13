@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { AlertCircle, Check, Circle, Loader2, RotateCcw } from 'lucide-react'
 import type { JobStatus } from '../types'
 
@@ -30,14 +31,34 @@ export function ProcessingView({
   const effectiveError = error || status?.error
   const stepResults = status?.step_results ?? {}
   const previewUrl = status?.preview_url ?? null
+  const [hasLocalStackBg, setHasLocalStackBg] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/bg_m51_stack.jpg', { method: 'HEAD' })
+      .then((res) => {
+        const ctype = res.headers.get('content-type') || ''
+        if (!cancelled) setHasLocalStackBg(res.ok && ctype.startsWith('image/'))
+      })
+      .catch(() => {
+        if (!cancelled) setHasLocalStackBg(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   return (
     <div className="fade-slide-in relative min-h-[calc(100vh-61px)] overflow-hidden bg-[#0D0B22]">
-      {/* Cleaned 40-frame M51 stack background darkened with ~70% navy overlay */}
+      {/* Hubble Deep Field (NASA/ESA) by default, or local untracked bg_m51_stack.jpg */}
       <div className="pointer-events-none fixed inset-0 z-0">
         <img
-          src="/bg_m51_stack.jpg"
-          alt="M51 40-frame stack cleaned with TrueSky"
+          src={hasLocalStackBg ? '/bg_m51_stack.jpg' : '/hubble_deep_field.png'}
+          alt={
+            hasLocalStackBg
+              ? 'M51 40-frame stack cleaned with TrueSky'
+              : 'Hubble Deep Field (NASA/ESA)'
+          }
           className="h-full w-full object-cover"
         />
         <div className="absolute inset-0 bg-[#0D0B22]/70" />
@@ -45,7 +66,9 @@ export function ProcessingView({
 
       {/* Bottom-right small real-data caption */}
       <p className="pointer-events-none fixed right-8 bottom-4 z-10 text-xs text-[#B9B4D6]">
-        M51 · 40 × 60 s · Cosmothon 2026 dataset · cleaned with TrueSky
+        {hasLocalStackBg
+          ? 'M51 · 40 × 60 s · Cosmothon 2026 dataset · cleaned with TrueSky'
+          : 'Hubble Deep Field · Credit: NASA/ESA'}
       </p>
 
       {/* Full-width two-column layout with 32px side padding */}

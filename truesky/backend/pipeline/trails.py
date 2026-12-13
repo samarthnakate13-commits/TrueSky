@@ -368,7 +368,7 @@ def _fill_trails_from_side_strips(
     """
     Fill trail mask pixels using the smooth local average of 10 px strips on
     both sides of the trail plus deterministic Gaussian sky noise (matching the
-    measured strip background sigma). Guarantees fill median stays within 0.5 sigma
+    measured strip background sigma). Ensures fill median stays within 0.5 sigma
     of the surrounding neighbor median.
     """
     mask = trail_mask_u8 > 0

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Upload } from 'lucide-react'
 import type { BackgroundMethod } from '../api'
 import type { SampleItem } from '../types'
@@ -38,6 +38,31 @@ export function HomeUpload({
   const [dragging, setDragging] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [hasLocalLagoon, setHasLocalLagoon] = useState(false)
+  const [hasLocalStrip, setHasLocalStrip] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const checkImage = async (url: string): Promise<boolean> => {
+      try {
+        const res = await fetch(url, { method: 'HEAD' })
+        const ctype = res.headers.get('content-type') || ''
+        return res.ok && ctype.startsWith('image/')
+      } catch {
+        return false
+      }
+    }
+
+    checkImage('/bg_lagoon.jpg').then((ok) => {
+      if (!cancelled) setHasLocalLagoon(ok)
+    })
+    Promise.all(PREVIEW_STRIP.map((item) => checkImage(item.src))).then((flags) => {
+      if (!cancelled) setHasLocalStrip(flags.every(Boolean))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const handleFilePicked = (file: File | undefined) => {
     setLocalError(null)
@@ -220,24 +245,26 @@ export function HomeUpload({
             </p>
           )}
 
-          {/* Before / After / Truth Check thumbnail strip: 220px wide, 16px labels */}
-          <div className="mt-4 flex flex-wrap gap-3 min-[1600px]:gap-4">
-            {PREVIEW_STRIP.map((item) => (
-              <div
-                key={item.label}
-                className="w-[198px] overflow-hidden rounded-xl border border-[#2A2550] bg-[#17142E] min-[1560px]:w-[220px]"
-              >
-                <img
-                  src={item.src}
-                  alt={item.label}
-                  className="h-[116px] w-full object-cover min-[1600px]:h-[156px]"
-                />
-                <p className="px-3 py-1.5 text-[16px] leading-tight font-medium text-[#F3EEE3]">
-                  {item.label}
-                </p>
-              </div>
-            ))}
-          </div>
+          {/* Before / After / Truth Check thumbnail strip when optional local previews exist */}
+          {hasLocalStrip && (
+            <div className="mt-4 flex flex-wrap gap-3 min-[1600px]:gap-4">
+              {PREVIEW_STRIP.map((item) => (
+                <div
+                  key={item.label}
+                  className="w-[198px] overflow-hidden rounded-xl border border-[#2A2550] bg-[#17142E] min-[1560px]:w-[220px]"
+                >
+                  <img
+                    src={item.src}
+                    alt={item.label}
+                    className="h-[116px] w-full object-cover min-[1600px]:h-[156px]"
+                  />
+                  <p className="px-3 py-1.5 text-[16px] leading-tight font-medium text-[#F3EEE3]">
+                    {item.label}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
 
           <p className="mt-3 text-[16px] text-[#B9B4D6]">
             Your original photo is never changed.
@@ -245,14 +272,18 @@ export function HomeUpload({
         </div>
       </div>
 
-      {/* RIGHT HALF: Lagoon Nebula 40-frame stack clearly visible, soft fade only on left edge */}
+      {/* RIGHT HALF: Hubble Deep Field (NASA/ESA) by default, or local untracked bg_lagoon.jpg */}
       <div className="relative h-72 w-full lg:h-auto lg:min-h-[calc(100vh-61px)]">
         <img
-          src="/bg_lagoon.jpg"
-          alt="Lagoon Nebula stacked exposure cleaned with TrueSky"
+          src={hasLocalLagoon ? '/bg_lagoon.jpg' : '/hubble_deep_field.png'}
+          alt={
+            hasLocalLagoon
+              ? 'Lagoon Nebula stacked exposure cleaned with TrueSky'
+              : 'Hubble Deep Field (NASA/ESA)'
+          }
           className="h-full w-full object-cover"
           style={{
-            objectPosition: '50% 52%',
+            objectPosition: hasLocalLagoon ? '50% 52%' : '50% 50%',
             maskImage:
               'linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.5) 12%, black 28%, black 100%)',
             WebkitMaskImage:
@@ -260,7 +291,9 @@ export function HomeUpload({
           }}
         />
         <p className="absolute right-8 bottom-4 z-10 rounded-full bg-[#0D0B22]/75 px-3 py-1 text-[13px] text-[#B9B4D6]">
-          Lagoon Nebula · 40 × 60 s · Cosmothon 2026 dataset · cleaned with TrueSky
+          {hasLocalLagoon
+            ? 'Lagoon Nebula · 40 × 60 s · Cosmothon 2026 dataset · cleaned with TrueSky'
+            : 'Hubble Deep Field · Credit: NASA/ESA'}
         </p>
       </div>
     </div>

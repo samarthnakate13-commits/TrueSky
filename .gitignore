@@ -10,3 +10,16 @@ truesky/frontend/dist/
 .DS_Store
 *.fit
 *.fits
+*.fts
+*.cr2
+*.cr3
+*.nef
+*.arw
+*.dng
+*.tsbuildinfo
+bg_lagoon.jpg
+bg_m33.jpg
+bg_m51_stack.jpg
+18_before.jpg
+18_after.jpg
+18_truthcheck.jpg
