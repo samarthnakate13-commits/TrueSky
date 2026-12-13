@@ -246,20 +246,20 @@ def build_explanations(
     # 6. Flagged coordinates card (only when something needs user inspection)
     flagged_details: list[str] = []
     for star in aud.removed_stars[:5]:
-        flagged_details.append(f"Removed source near ({star.x:.0f}, {star.y:.0f}) px — check red circle in Star Audit.")
+        flagged_details.append(f"Removed star at ({star.x:.0f}, {star.y:.0f}) px (red circle)")
     for star in aud.invented_stars[:5]:
-        flagged_details.append(f"New detection near ({star.x:.0f}, {star.y:.0f}) px — check red X in Star Audit.")
+        flagged_details.append(f"Invented star at ({star.x:.0f}, {star.y:.0f}) px (red X)")
     for star in aud.changed_stars[:5]:
         flagged_details.append(
-            f"Brightness shifted ({star.flux_ratio:.2f}x) near ({star.x:.0f}, {star.y:.0f}) px — check orange circle."
+            f"Brightness shifted ({star.flux_ratio:.2f}x) at ({star.x:.0f}, {star.y:.0f}) px (orange circle)"
         )
     for src in truth.residual.removed_sources[:5]:
         flagged_details.append(
-            f"Star-shaped signal removed near ({src.x:.0f}, {src.y:.0f}) px — check What We Removed view."
+            f"Removed signal at ({src.x:.0f}, {src.y:.0f}) px (What We Removed)"
         )
     for reg in truth.residual.extended_signal_regions[:5]:
         flagged_details.append(
-            f"Extended region near ({reg.x:.0f}, {reg.y:.0f}) px, area {reg.area_px} px² ({reg.peak_sigma:.1f}σ): faint nebula or galaxy glow may have been reduced here."
+            f"Extended region at ({reg.x:.0f}, {reg.y:.0f}) px, {reg.area_px} px² ({reg.peak_sigma:.1f}σ): faint nebula or galaxy glow may have been reduced here."
         )
 
     if flagged_details:
@@ -280,7 +280,7 @@ def build_explanations(
             )
         else:
             flagged_sentences.append(
-                "Open the Star Audit view above and zoom to the coordinates listed below."
+                "Check these coordinates in the Star Audit view above:"
             )
         cards.append(
             ExplanationCard(

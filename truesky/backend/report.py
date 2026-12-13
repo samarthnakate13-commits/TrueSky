@@ -227,6 +227,9 @@ def render_combined_report(
     total_body_lines = 0
     for c in cards:
         lines = _wrap_text(" ".join(c.sentences))
+        if c.id == "flagged" and c.details:
+            for d in c.details:
+                lines.extend(_wrap_text(f"- {d}"))
         wrapped_blocks.append((c.title, lines))
         total_body_lines += max(1, len(lines))
 
