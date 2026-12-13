@@ -32,9 +32,15 @@ export async function fetchSamples(): Promise<SampleItem[]> {
   return Array.isArray(data.samples) ? data.samples : []
 }
 
-export async function startUploadJob(file: File): Promise<{ job_id: string; step: string }> {
+export type BackgroundMethod = 'classic' | 'ai'
+
+export async function startUploadJob(
+  file: File,
+  backgroundMethod: BackgroundMethod = 'classic'
+): Promise<{ job_id: string; step: string }> {
   const form = new FormData()
   form.append('file', file)
+  form.append('background_method', backgroundMethod)
   const resp = await fetch('/api/process', {
     method: 'POST',
     body: form,
@@ -45,9 +51,13 @@ export async function startUploadJob(file: File): Promise<{ job_id: string; step
   return resp.json()
 }
 
-export async function startSampleJob(sampleId: string): Promise<{ job_id: string; step: string }> {
+export async function startSampleJob(
+  sampleId: string,
+  backgroundMethod: BackgroundMethod = 'classic'
+): Promise<{ job_id: string; step: string }> {
   const form = new FormData()
   form.append('sample_id', sampleId)
+  form.append('background_method', backgroundMethod)
   const resp = await fetch('/api/process', {
     method: 'POST',
     body: form,

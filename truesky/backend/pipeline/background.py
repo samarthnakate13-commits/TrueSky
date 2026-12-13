@@ -10,14 +10,18 @@ balances all color channels to a common neutral sky floor.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import importlib.util
+import logging
+import subprocess
 import cv2
 import numpy as np
 import sep
 from astropy.stats import SigmaClip
 from photutils.background import Background2D, MedianBackground
 
+from .ai_background import extract_ai_background_model
 from .loader import to_luminance
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -112,20 +116,112 @@ def _fit_classic_2d(channel: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return bkg.background.astype(np.float32)
 
 
-def _try_graxpert(img: np.ndarray) -> np.ndarray | None:
-    """Attempt optional GraXpert AI background extraction."""
-    if importlib.util.find_spec("graxpert") is None:
-        return None
-    try:
-        import graxpert  # type: ignore
+def _apply_background_model(
+    img: np.ndarray,
+    model: np.ndarray,
+    source_mask: np.ndarray,
+    method: str,
+    method_label: str,
+) -> BackgroundResult:
+    """
+    Subtract a fitted 2D/3D sky model, add back a shared minimum low-5% pedestal
+    so all color channels share a neutral dark sky floor, and summarize gradient metrics.
+    """
+    if img.ndim == 2:
+        floor_b = _low5_floor(model)
+        pedestal = max(0.0005, floor_b)
+        cleaned = np.clip(img.astype(np.float32) - model + pedestal, 0.0, 1.0).astype(np.float32)
+        model_lum = model.astype(np.float32)
+        floors_before = [round(floor_b, 6)]
+        after_model = _fit_classic_2d(cleaned, source_mask)
+        floors_after = [round(_low5_floor(after_model), 6)]
+    elif img.ndim == 3 and img.shape[2] == 3:
+        models = [model[:, :, c].astype(np.float32) for c in range(3)]
+        model_lum = to_luminance(model)
 
-        if hasattr(graxpert, "extract_background"):
-            res = graxpert.extract_background(img)
-            if isinstance(res, np.ndarray) and res.shape == img.shape:
-                return res.astype(np.float32)
-    except Exception:
-        return None
-    return None
+        floors_before_raw = [_low5_floor(mc) for mc in models]
+        floors_before = [round(v, 6) for v in floors_before_raw]
+        pedestal = max(0.0005, float(np.min(floors_before_raw)))
+
+        cleaned_channels = [
+            img[:, :, c].astype(np.float32) - models[c] + pedestal
+            for c in range(3)
+        ]
+        cleaned = np.clip(np.stack(cleaned_channels, axis=2), 0.0, 1.0).astype(np.float32)
+        floors_after = [
+            round(_low5_floor(_fit_classic_2d(cleaned[:, :, c], source_mask)), 6)
+            for c in range(3)
+        ]
+    else:
+        raise ValueError(f"Expected 2D or 3-channel image, got shape {img.shape}")
+
+    uneven_before = _compute_unevenness(model_lum)
+    after_model_lum = _fit_classic_2d(to_luminance(cleaned), source_mask)
+    uneven_after = _compute_unevenness(after_model_lum)
+    side, pct = _analyze_gradient_direction(model_lum)
+
+    return BackgroundResult(
+        image=cleaned,
+        model=model.astype(np.float32),
+        model_lum=model_lum.astype(np.float32),
+        pedestal=pedestal,
+        unevenness_before=round(uneven_before, 4),
+        unevenness_after=round(uneven_after, 4),
+        brightest_side=side,
+        brightest_pct=pct,
+        method=method,
+        method_label=method_label,
+        channel_floors_before=floors_before,
+        channel_floors_after=floors_after,
+        source_mask=source_mask,
+    )
+
+
+def remove_background(
+    img: np.ndarray,
+    extra_mask: np.ndarray | None = None,
+    use_graxpert: bool = False,
+) -> BackgroundResult:
+    """
+    Estimate and subtract smooth sky background glow (classic Background2D by
+    default, or GraXpert AI when requested), falling back explicitly if AI is unavailable.
+    """
+    lum = to_luminance(img)
+    source_mask = _build_source_mask(lum, extra_mask=extra_mask)
+
+    method = "classic"
+    method_label = "Background: classic method"
+
+    if use_graxpert:
+        try:
+            ai_model, ai_label = extract_ai_background_model(img)
+            return _apply_background_model(
+                img=img,
+                model=ai_model,
+                source_mask=source_mask,
+                method="graxpert",
+                method_label=ai_label,
+            )
+        except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as exc:
+            logger.warning("GraXpert AI unavailable (%s); falling back to classic method.", exc)
+            method = "classic_fallback"
+            method_label = "Background: classic method (AI not available)"
+
+    if img.ndim == 2:
+        classic_model = _fit_classic_2d(img, source_mask)
+    elif img.ndim == 3 and img.shape[2] == 3:
+        models = [_fit_classic_2d(img[:, :, c], source_mask) for c in range(3)]
+        classic_model = np.stack(models, axis=2).astype(np.float32)
+    else:
+        raise ValueError(f"Expected 2D or 3-channel image, got shape {img.shape}")
+
+    return _apply_background_model(
+        img=img,
+        model=classic_model,
+        source_mask=source_mask,
+        method=method,
+        method_label=method_label,
+    )
 
 
 def _analyze_gradient_direction(model_lum: np.ndarray) -> tuple[str, float]:
@@ -177,97 +273,3 @@ def _low5_floor(arr_2d: np.ndarray) -> float:
     """Return the median of the lowest 5% of a 2D array."""
     low5 = np.percentile(arr_2d, 5.0)
     return float(np.median(arr_2d[arr_2d <= low5]))
-
-
-def remove_background(
-    img: np.ndarray,
-    extra_mask: np.ndarray | None = None,
-    use_graxpert: bool = True,
-) -> BackgroundResult:
-    """
-    Estimate and subtract smooth sky background glow, then balance all color
-    channels to a common neutral sky floor without eating galaxy halos.
-    """
-    lum = to_luminance(img)
-    source_mask = _build_source_mask(lum, extra_mask=extra_mask)
-
-    method = "classic"
-    method_label = "Background: classic method"
-
-    if use_graxpert:
-        gx_out = _try_graxpert(img)
-        if gx_out is not None:
-            method = "graxpert"
-            method_label = "Background: GraXpert AI"
-            model = (img.astype(np.float32) - gx_out).astype(np.float32)
-            model_lum = to_luminance(model)
-            pedestal = max(0.0005, _low5_floor(model_lum))
-            cleaned = np.clip(gx_out + pedestal, 0.0, 1.0).astype(np.float32)
-            uneven_before = _compute_unevenness(model_lum)
-            after_model_lum = _fit_classic_2d(to_luminance(cleaned), source_mask)
-            uneven_after = _compute_unevenness(after_model_lum)
-            side, pct = _analyze_gradient_direction(model_lum)
-            return BackgroundResult(
-                image=cleaned,
-                model=model,
-                model_lum=model_lum,
-                pedestal=pedestal,
-                unevenness_before=round(uneven_before, 4),
-                unevenness_after=round(uneven_after, 4),
-                brightest_side=side,
-                brightest_pct=pct,
-                method=method,
-                method_label=method_label,
-                source_mask=source_mask,
-            )
-
-    if img.ndim == 2:
-        model = _fit_classic_2d(img, source_mask)
-        floor_b = _low5_floor(model)
-        pedestal = max(0.0005, floor_b)
-        cleaned = np.clip(img.astype(np.float32) - model + pedestal, 0.0, 1.0).astype(np.float32)
-        model_lum = model
-        floors_before = [round(floor_b, 6)]
-        after_model = _fit_classic_2d(cleaned, source_mask)
-        floors_after = [round(_low5_floor(after_model), 6)]
-    elif img.ndim == 3 and img.shape[2] == 3:
-        models = [_fit_classic_2d(img[:, :, c], source_mask) for c in range(3)]
-        model = np.stack(models, axis=2).astype(np.float32)
-        model_lum = to_luminance(model)
-
-        floors_before_raw = [_low5_floor(mc) for mc in models]
-        floors_before = [round(v, 6) for v in floors_before_raw]
-        pedestal = max(0.0005, float(np.min(floors_before_raw)))
-
-        cleaned_channels = [
-            img[:, :, c].astype(np.float32) - models[c] + pedestal
-            for c in range(3)
-        ]
-        cleaned = np.clip(np.stack(cleaned_channels, axis=2), 0.0, 1.0).astype(np.float32)
-        floors_after = [
-            round(_low5_floor(_fit_classic_2d(cleaned[:, :, c], source_mask)), 6)
-            for c in range(3)
-        ]
-    else:
-        raise ValueError(f"Expected 2D or 3-channel image, got shape {img.shape}")
-
-    uneven_before = _compute_unevenness(model_lum)
-    after_model_lum = _fit_classic_2d(to_luminance(cleaned), source_mask)
-    uneven_after = _compute_unevenness(after_model_lum)
-    side, pct = _analyze_gradient_direction(model_lum)
-
-    return BackgroundResult(
-        image=cleaned,
-        model=model,
-        model_lum=model_lum,
-        pedestal=pedestal,
-        unevenness_before=round(uneven_before, 4),
-        unevenness_after=round(uneven_after, 4),
-        brightest_side=side,
-        brightest_pct=pct,
-        method=method,
-        method_label=method_label,
-        channel_floors_before=floors_before,
-        channel_floors_after=floors_after,
-        source_mask=source_mask,
-    )

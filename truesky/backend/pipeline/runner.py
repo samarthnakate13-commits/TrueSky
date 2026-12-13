@@ -63,7 +63,7 @@ def run_cleaning_pipeline(
     input_path: str | Path,
     output_dir: str | Path | None = None,
     on_step: ProgressCallback | None = None,
-    use_graxpert: bool = True,
+    use_graxpert: bool = False,
     calibration_dir: str | Path | None = "auto",
 ) -> CleaningPipelineResult:
     """

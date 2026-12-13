@@ -101,6 +101,8 @@ def build_explanations(
             f"The {side} of your photo was {pct_bright}% brighter than the rest — this glow usually comes from city lights or the Moon.",
             "We removed that smooth sky glow while keeping a dark sky floor so faint stars are never clipped.",
         ]
+    if cleaning.background.method == "classic_fallback":
+        bg_sentences.append("GraXpert AI was unavailable, so we fell back to the classic sky model.")
     cards.append(
         ExplanationCard(
             id="background",

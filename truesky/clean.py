@@ -21,13 +21,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("input_file", type=Path, help="Path to FITS, RAW, JPEG, PNG, or TIFF image")
     parser.add_argument("output_folder", type=Path, help="Folder where intermediate results will be saved")
+    parser.add_argument("--ai-background", action="store_true", help="Use GraXpert AI background extraction")
     parser.add_argument("--no-graxpert", action="store_true", help="Force classic Background2D method")
     args = parser.parse_args(argv)
 
+    use_ai = bool(args.ai_background) and not bool(args.no_graxpert)
     result = run_cleaning_pipeline(
         input_path=args.input_file,
         output_dir=args.output_folder,
-        use_graxpert=not args.no_graxpert,
+        use_graxpert=use_ai,
     )
 
     print(f"Input: {args.input_file} ({result.loaded.width}x{result.loaded.height}, {result.loaded.file_format})")

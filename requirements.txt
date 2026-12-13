@@ -19,3 +19,6 @@ uvicorn==0.56.0
 # Automated test suite
 httpx2==2.18.1
 pytest==9.2.0
+
+# Optional AI background extraction (external desktop/CLI binary; not published on PyPI):
+# GraXpert==3.0.2 (release Umbriel, macOS ARM64 app/CLI) with AI BGE model==1.0.1

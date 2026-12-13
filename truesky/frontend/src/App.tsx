@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  type BackgroundMethod,
   fetchJobResult,
   fetchJobStatus,
   fetchSamples,
@@ -21,6 +22,7 @@ export default function App() {
 
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [backgroundMethod, setBackgroundMethod] = useState<BackgroundMethod>('classic')
 
   const [jobId, setJobId] = useState<string | null>(null)
   const [activeFilename, setActiveFilename] = useState<string>('')
@@ -140,10 +142,16 @@ export default function App() {
             samplesError={samplesError}
             submitting={submitting}
             submitError={submitError}
-            onUploadFile={(file) => beginJob(file.name, () => startUploadJob(file))}
+            backgroundMethod={backgroundMethod}
+            onBackgroundMethodChange={setBackgroundMethod}
+            onUploadFile={(file) =>
+              beginJob(file.name, () => startUploadJob(file, backgroundMethod))
+            }
             onSelectSample={(id) => {
               const found = samples.find((s) => s.id === id)
-              beginJob(found?.filename || id.toUpperCase(), () => startSampleJob(id))
+              beginJob(found?.filename || id.toUpperCase(), () =>
+                startSampleJob(id, backgroundMethod)
+              )
             }}
           />
         )}

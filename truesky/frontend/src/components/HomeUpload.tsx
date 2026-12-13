@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Upload } from 'lucide-react'
 import { VantaRings } from './VantaRings'
+import type { BackgroundMethod } from '../api'
 import type { SampleItem } from '../types'
 
 interface HomeUploadProps {
@@ -9,6 +10,8 @@ interface HomeUploadProps {
   samplesError: string | null
   submitting: boolean
   submitError: string | null
+  backgroundMethod: BackgroundMethod
+  onBackgroundMethodChange: (method: BackgroundMethod) => void
   onUploadFile: (file: File) => void
   onSelectSample: (sampleId: string) => void
 }
@@ -21,6 +24,8 @@ export function HomeUpload({
   samplesError,
   submitting,
   submitError,
+  backgroundMethod,
+  onBackgroundMethodChange,
   onUploadFile,
   onSelectSample,
 }: HomeUploadProps) {
@@ -172,6 +177,45 @@ export function HomeUpload({
               <span>{activeError}</span>
             </div>
           )}
+
+          {/* Background method choice: Classic / AI (GraXpert) */}
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <span className="text-xs font-medium text-[#B9B4D6]">Background:</span>
+            <div
+              role="radiogroup"
+              aria-label="Background removal method"
+              className="inline-flex rounded-full border border-[#2A2550] bg-[#17142E] p-0.5"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={backgroundMethod === 'classic'}
+                disabled={submitting}
+                onClick={() => onBackgroundMethodChange('classic')}
+                className={`rounded-full px-3.5 py-1 text-xs font-medium transition-colors duration-200 ${
+                  backgroundMethod === 'classic'
+                    ? 'bg-[#A99BFF] text-[#0D0B22]'
+                    : 'text-[#B9B4D6] hover:text-[#F3EEE3]'
+                }`}
+              >
+                Classic
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={backgroundMethod === 'ai'}
+                disabled={submitting}
+                onClick={() => onBackgroundMethodChange('ai')}
+                className={`rounded-full px-3.5 py-1 text-xs font-medium transition-colors duration-200 ${
+                  backgroundMethod === 'ai'
+                    ? 'bg-[#A99BFF] text-[#0D0B22]'
+                    : 'text-[#B9B4D6] hover:text-[#F3EEE3]'
+                }`}
+              >
+                AI (GraXpert)
+              </button>
+            </div>
+          </div>
 
           {/* Sample outline pill buttons */}
           <div className="mt-5 flex flex-wrap items-center gap-3">

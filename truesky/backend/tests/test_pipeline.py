@@ -243,5 +243,27 @@ def test_raw_bayer_hot_pixels_removed_before_debayer_no_blobs(tmp_path: Path) ->
     assert stage1_audit.kept_count == 40
 
 
+def test_ai_background_fallback_when_unavailable(tmp_path: Path, monkeypatch) -> None:
+    """When AI background is requested but GraXpert/model is absent, fallback is explicit."""
+    fits_path = tmp_path / "syn_ai_fallback.fits"
+    save_synthetic_fits(fits_path, seed=42)
+
+    monkeypatch.setenv("TRUESKY_GRAXPERT_BIN", "")
+    monkeypatch.setenv("TRUESKY_GRAXPERT_MODEL", "/nonexistent/graxpert/model.onnx")
+
+    cleaning = run_cleaning_pipeline(fits_path, use_graxpert=True, calibration_dir=None)
+    assert cleaning.background.method == "classic_fallback"
+    assert cleaning.background.method_label == "Background: classic method (AI not available)"
+
+    truth = run_truth_check(cleaning)
+    assert truth.score.score >= 95.0
+
+    cards = build_explanations(cleaning, truth)
+    bg_card = next(c for c in cards if c.id == "background")
+    assert "Background: classic method (AI not available)" in bg_card.details
+    assert any("classic" in s.lower() and "unavailable" in s.lower() for s in bg_card.sentences)
+
+
+
 
 

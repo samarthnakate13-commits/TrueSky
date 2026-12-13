@@ -190,14 +190,20 @@ def _set_job_step(job_id: str, step: str) -> None:
             _JOBS[job_id]["step"] = step
 
 
-def _run_job(job_id: str, input_path: Path, display_name: str, cal_dir: Path | None) -> None:
+def _run_job(
+    job_id: str,
+    input_path: Path,
+    display_name: str,
+    cal_dir: Path | None,
+    use_graxpert: bool = False,
+) -> None:
     """Background worker executing cleaning, two-stage Truth Check, explanations, and PNG export."""
     job_dir = JOBS_DIR / job_id
     try:
         cleaning = run_cleaning_pipeline(
             input_path=input_path,
             on_step=lambda s: _set_job_step(job_id, s),
-            use_graxpert=True,
+            use_graxpert=use_graxpert,
             calibration_dir=cal_dir,
         )
         _set_job_step(job_id, "Truth Check")
@@ -337,11 +343,20 @@ def list_samples() -> dict:
 async def process_image(
     file: UploadFile | None = File(default=None),
     sample_id: str | None = Form(default=None),
+    background_method: str = Form(default="classic"),
 ) -> dict:
     """
     Start a TrueSky cleaning + Truth Check job from an uploaded file (<= 200 MB)
     or a bundled sample_id ('m51' or 'lagoon').
     """
+    bg_norm = (background_method or "classic").strip().lower()
+    if bg_norm not in {"classic", "ai", "graxpert"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported background_method '{background_method}'. Choose 'classic' or 'ai'.",
+        )
+    use_graxpert = bg_norm in {"ai", "graxpert"}
+
     if file is None and not sample_id:
         raise HTTPException(status_code=400, detail="Provide either an image file or sample_id.")
 
@@ -402,7 +417,7 @@ async def process_image(
             "result": None,
         }
 
-    _EXECUTOR.submit(_run_job, job_id, input_path, display_name, cal_dir)
+    _EXECUTOR.submit(_run_job, job_id, input_path, display_name, cal_dir, use_graxpert)
     return {"job_id": job_id, "step": "Loading"}
 
 
