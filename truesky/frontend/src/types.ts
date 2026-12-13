@@ -13,6 +13,8 @@ export interface JobStatus {
   step_index: number;
   done: boolean;
   error: string | null;
+  step_results?: Record<string, string>;
+  preview_url?: string | null;
 }
 
 export interface AuditedStar {

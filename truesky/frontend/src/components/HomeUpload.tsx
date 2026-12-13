@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, Upload } from 'lucide-react'
-import { VantaRings } from './VantaRings'
 import type { BackgroundMethod } from '../api'
+import { VantaRings } from './VantaRings'
 import type { SampleItem } from '../types'
 
 interface HomeUploadProps {
@@ -17,6 +17,12 @@ interface HomeUploadProps {
 }
 
 const ACCEPTED_EXTENSIONS = '.fits,.fit,.fts,.cr2,.cr3,.nef,.arw,.dng,.jpg,.jpeg,.png,.tif,.tiff'
+
+const PREVIEW_STRIP = [
+  { src: '/18_before.jpg', label: 'Before' },
+  { src: '/18_after.jpg', label: 'After' },
+  { src: '/18_truthcheck.jpg', label: 'Truth Check' },
+] as const
 
 export function HomeUpload({
   samples,
@@ -64,45 +70,40 @@ export function HomeUpload({
 
   return (
     <div className="fade-slide-in relative min-h-[calc(100vh-61px)] overflow-hidden bg-[#0D0B22]">
-      {/* Right ~55% real M33 telescope background photo faded left-to-right into #0D0B22 */}
-      <div className="pointer-events-none relative h-48 w-full md:absolute md:top-0 md:right-0 md:bottom-0 md:h-full md:w-[55%]">
+      {/* Right ~56% real M33 telescope background photo with continuous smooth fade (no seam) */}
+      <div className="pointer-events-none relative h-48 w-full md:absolute md:top-0 md:right-0 md:bottom-0 md:h-full md:w-[56%]">
         <img
           src="/bg_m33.jpg"
           alt="M33 stacked telescope exposure cleaned with TrueSky"
-          className="h-full w-full object-cover opacity-70"
+          className="h-full w-full object-cover opacity-85"
           style={{
-            objectPosition: '48% 49%',
-            maskImage: 'linear-gradient(to right, transparent 0%, black 38%, black 100%)',
-            WebkitMaskImage: 'linear-gradient(to right, transparent 0%, black 38%, black 100%)',
+            objectPosition: '50% 48%',
+            maskImage:
+              'linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 22%, rgba(0, 0, 0, 0.78) 48%, black 70%, black 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.25) 22%, rgba(0, 0, 0, 0.78) 48%, black 70%, black 100%)',
           }}
         />
-        {/* Faint #A99BFF wash (<=10%) strictly inside the left fade zone, never over the galaxy */}
-        <div
-          aria-hidden="true"
-          className="hidden md:block md:absolute md:inset-y-0 md:left-0 md:w-[38%]"
-          style={{
-            background:
-              'linear-gradient(to right, rgba(13, 11, 34, 0) 0%, rgba(169, 155, 255, 0.08) 45%, rgba(169, 155, 255, 0) 100%)',
-          }}
-        />
-        <p className="absolute bottom-4 left-6 text-xs text-[#B9B4D6]">
+        <p className="absolute bottom-4 left-12 z-20 text-xs text-[#B9B4D6]">
           M33 · 40 × 60 s · Cosmothon 2026 dataset · cleaned with TrueSky
         </p>
       </div>
 
-      {/* Main left-aligned editorial column (~45% width on desktop) */}
-      <div className="relative z-10 mx-auto flex min-h-[calc(100vh-61px)] max-w-6xl items-center px-6 py-8 md:py-10">
-        <div className="w-full md:w-[45%]">
-          <h1 className="text-[42px] leading-[1.03] font-extrabold text-[#F3EEE3] sm:text-[56px] xl:text-[62px]">
-            Clean your night-sky photo. Keep it{' '}
+      {/* Main left-aligned editorial column (higher up so everything fits cleanly on 1440x900) */}
+      <div className="relative z-10 mx-auto flex min-h-[calc(100vh-61px)] max-w-6xl items-start px-6 pt-5 pb-12 md:pt-7">
+        <div className="w-full md:w-[46%] md:pr-6">
+          <h1 className="text-[38px] leading-[1.06] font-extrabold text-[#F3EEE3] sm:text-[46px] xl:text-[52px]">
+            <span className="whitespace-nowrap">Clean your night&#8209;sky photo.</span>
+            <br />
+            Keep it{' '}
             <span className="font-serif font-normal italic text-[#F5C518]">true</span>.
           </h1>
 
-          <p className="mt-4 text-[17px] leading-[1.6] text-[#B9B4D6]">
+          <p className="mt-3 text-[16px] leading-[1.55] text-[#B9B4D6]">
             Removes glow, trails and grain — then shows you every star it kept, lost or changed.
           </p>
 
-          {/* Upload box (flat card, thin 1px #2A2550 border, no dashed glow) */}
+          {/* Upload box (flat card, thin 1px #2A2550 border) */}
           <div
             role="button"
             tabIndex={0}
@@ -119,7 +120,7 @@ export function HomeUpload({
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
-            className={`mt-8 cursor-pointer rounded-2xl border p-6 transition-colors duration-200 ${
+            className={`mt-5 cursor-pointer rounded-2xl border p-5 transition-colors duration-200 ${
               dragging
                 ? 'border-[#A99BFF] bg-[#17142E]'
                 : 'border-[#2A2550] bg-[#17142E] hover:border-[#A99BFF]/70'
@@ -137,7 +138,7 @@ export function HomeUpload({
               }}
             />
 
-            <div className="flex items-start gap-4">
+            <div className="flex items-start gap-3.5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#2A2550] bg-[#0D0B22] text-[#A99BFF]">
                 <Upload className="h-4 w-4" strokeWidth={1.5} />
               </div>
@@ -145,13 +146,13 @@ export function HomeUpload({
                 <p className="truncate text-base font-semibold text-[#F3EEE3]">
                   {selectedFile ? selectedFile.name : 'Drop a sky photo here, or browse'}
                 </p>
-                <p className="mt-1 text-xs text-[#B9B4D6]">
+                <p className="mt-0.5 text-xs text-[#B9B4D6]">
                   FITS, DSLR RAW, JPEG, PNG or TIFF · max 200 MB
                 </p>
               </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={submitting}
@@ -163,7 +164,7 @@ export function HomeUpload({
                     inputRef.current?.click()
                   }
                 }}
-                className="inline-flex items-center gap-2 rounded-full bg-[#F5C518] px-5 py-2.5 text-sm font-semibold text-[#0D0B22] transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-2 rounded-full bg-[#F5C518] px-5 py-2 text-sm font-semibold text-[#0D0B22] transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting ? 'Uploading…' : selectedFile ? 'Clean photo' : 'Choose file'}
                 <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
@@ -172,14 +173,14 @@ export function HomeUpload({
           </div>
 
           {activeError && (
-            <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-950/30 px-4 py-3 text-sm text-red-200">
+            <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-950/30 px-4 py-2.5 text-sm text-red-200">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" strokeWidth={1.5} />
               <span>{activeError}</span>
             </div>
           )}
 
           {/* Background method choice: Classic / AI (GraXpert) */}
-          <div className="mt-5 flex flex-wrap items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <span className="text-xs font-medium text-[#B9B4D6]">Background:</span>
             <div
               role="radiogroup"
@@ -218,7 +219,7 @@ export function HomeUpload({
           </div>
 
           {/* Sample outline pill buttons */}
-          <div className="mt-5 flex flex-wrap items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="button"
               disabled={submitting || samplesLoading || !m51Sample?.available}
@@ -238,12 +239,31 @@ export function HomeUpload({
           </div>
 
           {samplesError && (
-            <p className="mt-3 text-xs text-red-300">
+            <p className="mt-2.5 text-xs text-red-300">
               Sample service unavailable: {samplesError}
             </p>
           )}
 
-          <p className="mt-4 text-sm text-[#B9B4D6]">
+          {/* Strip of three real thumbnails under the sample buttons */}
+          <div className="mt-5 grid grid-cols-3 gap-3">
+            {PREVIEW_STRIP.map((item) => (
+              <div
+                key={item.label}
+                className="overflow-hidden rounded-xl border border-[#2A2550] bg-[#17142E]"
+              >
+                <img
+                  src={item.src}
+                  alt={item.label}
+                  className="aspect-square w-full object-cover"
+                />
+                <p className="px-2.5 py-1.5 text-[14px] leading-tight font-medium text-[#F3EEE3]">
+                  {item.label}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <p className="mt-3 text-xs text-[#B9B4D6]">
             Your original photo is never changed.
           </p>
         </div>

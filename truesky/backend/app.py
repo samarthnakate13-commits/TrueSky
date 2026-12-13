@@ -190,6 +190,23 @@ def _set_job_step(job_id: str, step: str) -> None:
             _JOBS[job_id]["step"] = step
 
 
+def _set_step_result(job_id: str, step: str, summary: str) -> None:
+    with _JOBS_LOCK:
+        if job_id in _JOBS:
+            results = _JOBS[job_id].setdefault("step_results", {})
+            results[step] = summary
+
+
+def _save_job_preview(job_id: str, job_dir: Path, preview_u8: np.ndarray) -> None:
+    job_dir.mkdir(parents=True, exist_ok=True)
+    preview_path = job_dir / "preview.png"
+    Image.fromarray(preview_u8).save(preview_path)
+    with _JOBS_LOCK:
+        if job_id in _JOBS:
+            _JOBS[job_id]["preview_path"] = preview_path
+            _JOBS[job_id]["preview_ready"] = True
+
+
 def _run_job(
     job_id: str,
     input_path: Path,
@@ -205,9 +222,12 @@ def _run_job(
             on_step=lambda s: _set_job_step(job_id, s),
             use_graxpert=use_graxpert,
             calibration_dir=cal_dir,
+            on_step_result=lambda st, val: _set_step_result(job_id, st, val),
+            on_preview_ready=lambda arr: _save_job_preview(job_id, job_dir, arr),
         )
         _set_job_step(job_id, "Truth Check")
         truth = run_truth_check(cleaning)
+        _set_step_result(job_id, "Truth Check", f"score {truth.score.score:.1f}")
         cards = build_explanations(cleaning, truth)
         image_paths = _save_job_images(job_dir, cleaning, truth)
 
@@ -415,6 +435,9 @@ async def process_image(
             "done": False,
             "error": None,
             "result": None,
+            "step_results": {},
+            "image_paths": {},
+            "preview_ready": False,
         }
 
     _EXECUTOR.submit(_run_job, job_id, input_path, display_name, cal_dir, use_graxpert)
@@ -437,6 +460,8 @@ def get_status(job_id: str) -> dict:
             "step_index": step_index,
             "done": job["done"],
             "error": job["error"],
+            "step_results": dict(job.get("step_results") or {}),
+            "preview_url": f"/api/jobs/{job_id}/images/preview.png" if job.get("preview_ready") else None,
         }
 
 
@@ -462,8 +487,11 @@ def get_job_image(job_id: str, image_name: str) -> FileResponse:
         job = _JOBS.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found.")
-        image_paths = job.get("image_paths") or {}
-        path = image_paths.get(image_name)
+        if image_name == "preview":
+            path = job.get("preview_path")
+        else:
+            image_paths = job.get("image_paths") or {}
+            path = image_paths.get(image_name)
     if path is None or not Path(path).exists():
         raise HTTPException(status_code=404, detail=f"Image '{image_name}' not found.")
     return FileResponse(path, media_type="image/png")

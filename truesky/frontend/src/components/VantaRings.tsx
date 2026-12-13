@@ -69,9 +69,9 @@ export function VantaRings() {
       aria-hidden="true"
       className="pointer-events-none fixed right-0 bottom-0 z-10 hidden h-[360px] w-[360px] md:block"
       style={{
-        opacity: 0.35,
-        maskImage: 'radial-gradient(circle at 72% 72%, black 18%, transparent 72%)',
-        WebkitMaskImage: 'radial-gradient(circle at 72% 72%, black 18%, transparent 72%)',
+        opacity: 0.3,
+        maskImage: 'radial-gradient(circle at 74% 74%, black 12%, transparent 68%)',
+        WebkitMaskImage: 'radial-gradient(circle at 74% 74%, black 12%, transparent 68%)',
       }}
     />
   )

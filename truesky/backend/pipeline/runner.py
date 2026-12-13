@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 import time
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -26,6 +27,8 @@ from .stretch import StretchParams, apply_display_stretch, compute_stretch_param
 
 
 ProgressCallback = Callable[[str], None]
+StepResultCallback = Callable[[str, str], None]
+PreviewCallback = Callable[[np.ndarray], None]
 
 
 @dataclass
@@ -65,6 +68,8 @@ def run_cleaning_pipeline(
     on_step: ProgressCallback | None = None,
     use_graxpert: bool = False,
     calibration_dir: str | Path | None = "auto",
+    on_step_result: StepResultCallback | None = None,
+    on_preview_ready: PreviewCallback | None = None,
 ) -> CleaningPipelineResult:
     """
     Run the complete cleaning pipeline on an image file.
@@ -88,6 +93,20 @@ def run_cleaning_pipeline(
         working_orig = loaded.original
         used_full_res = True
     loaded.used_full_res_checks = used_full_res
+    if on_step_result:
+        on_step_result("Loading", f"{loaded.width}×{loaded.height} {loaded.file_format}")
+    if on_preview_ready:
+        max_dim = max(working_orig.shape[:2])
+        if max_dim > 1200:
+            sc = 1200.0 / float(max_dim)
+            pw = max(1, int(round(working_orig.shape[1] * sc)))
+            ph = max(1, int(round(working_orig.shape[0] * sc)))
+            small_orig = cv2.resize(working_orig, (pw, ph), interpolation=cv2.INTER_AREA)
+        else:
+            small_orig = working_orig
+        prev_params = compute_stretch_params(small_orig)
+        prev_u8 = to_uint8_rgb(apply_display_stretch(small_orig, prev_params, is_calibrated_after=False))
+        on_preview_ready(prev_u8)
 
     if on_step:
         on_step("Calibration")
@@ -125,6 +144,14 @@ def run_cleaning_pipeline(
             bayer_hp_mask = None
             dark_hp_count = 0
 
+    if on_step_result:
+        if cal_res.applied and cal_res.vignetting_pct is not None:
+            on_step_result("Calibration", f"{round(cal_res.vignetting_pct)}% darker corners fixed")
+        elif cal_res.applied:
+            on_step_result("Calibration", "applied")
+        else:
+            on_step_result("Calibration", "skipped")
+
     if on_step:
         on_step("Hot pixels")
     post_hp = remove_hot_pixels(cleaning_input)
@@ -142,9 +169,14 @@ def run_cleaning_pipeline(
         cal_res.hot_pixels_before_cal = hp_before_cal
         cal_res.hot_pixels_after_cal = cal_res.bayer_hot_pixels_count
 
+    if on_step_result:
+        on_step_result("Hot pixels", f"{hp_res.count} fixed")
+
     if on_step:
         on_step("Trails")
     trail_res = remove_trails(hp_res.image)
+    if on_step_result:
+        on_step_result("Trails", f"{trail_res.count} found")
 
     if on_step:
         on_step("Background")
@@ -153,6 +185,13 @@ def run_cleaning_pipeline(
         extra_mask=trail_res.mask,
         use_graxpert=use_graxpert,
     )
+    if on_step_result:
+        if bg_res.method == "graxpert":
+            on_step_result("Background", "AI (GraXpert)")
+        elif bg_res.method == "classic_fallback":
+            on_step_result("Background", "classic (AI not available)")
+        else:
+            on_step_result("Background", "classic")
 
     if on_step:
         on_step("Noise")
@@ -160,6 +199,11 @@ def run_cleaning_pipeline(
         bg_res.image,
         exclude_mask=trail_res.mask,
     )
+    if on_step_result:
+        if loaded.is_8bit:
+            on_step_result("Noise", "8-bit (skipped)")
+        else:
+            on_step_result("Noise", f"grain −{round(denoise_res.noise_reduction_pct)}%")
 
     stretch_params = compute_stretch_params(
         working_orig,
