@@ -229,5 +229,19 @@ def test_raw_bayer_hot_pixels_removed_before_debayer_no_blobs(tmp_path: Path) ->
     assert surviving == 0
     assert int(np.count_nonzero(det_clean.raw_npix <= 12)) == 0
 
+    # Stage 1 audit: smeared hot-pixel blobs removed pre-debayer are excused, not real removed stars
+    from truesky.backend.truthcheck.audit import audit_stars
+    stage1_audit = audit_stars(
+        before=det_smear,
+        after=det_clean,
+        hot_pixel_mask=hp_res.mask,
+        hot_pixel_max_npix=12,
+        hot_pixel_radius_px=2.0,
+    )
+    assert stage1_audit.excused_hot_pixels_count >= 40
+    assert stage1_audit.removed_count == 0
+    assert stage1_audit.kept_count == 40
+
+
 
 

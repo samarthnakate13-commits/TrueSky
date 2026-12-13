@@ -309,6 +309,12 @@ export function ResultsView({ result, onReset }: ResultsViewProps) {
                     {(cal.vignetting_pct ?? 0).toFixed(1)}%
                   </dd>
                 </div>
+                <div className="col-span-2 flex items-center justify-between border-t border-[#2A2550]/60 pt-2.5">
+                  <dt className="text-xs text-[#B9B4D6]">Hot pixels removed — not stars</dt>
+                  <dd className="tabular-nums font-semibold text-[#F3EEE3]">
+                    {s1.excused_hot_pixels_count}
+                  </dd>
+                </div>
               </dl>
             ) : (
               <p className="mt-4 rounded-xl border border-[#2A2550] bg-[#0D0B22] p-3 text-xs text-[#B9B4D6]">

@@ -140,7 +140,7 @@ def render_truth_score_card(
     if cal.applied and ca is not None:
         stage1_line = (
             f"Stage 1 (Calibration raw → cal): kept {ca.kept_count}, rem {ca.removed_count}, inv {ca.invented_count}, "
-            f"median flux chg {ca.median_flux_change_pct:.2f}% ({cal.vignetting_pct:.1f}% vignetting)"
+            f"hot px not stars {ca.excused_hot_pixels_count}, flux chg {ca.median_flux_change_pct:.2f}%"
         )
     else:
         stage1_line = f"Stage 1 (Calibration): {cal.status_label}"

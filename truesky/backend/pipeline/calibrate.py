@@ -42,6 +42,7 @@ class CalibrationResult:
     bayer_hot_pixels_count: int = 0
     bayer_hot_pixels_mask: np.ndarray | None = None
     dark_hot_pixels_count: int = 0
+    dark_hot_pixels_mask: np.ndarray | None = None
     notes: str = ""
 
 
@@ -250,5 +251,6 @@ def calibrate_frame(
         bayer_hot_pixels_count=hp_bayer.count,
         bayer_hot_pixels_mask=hp_bayer.mask,
         dark_hot_pixels_count=hp_bayer.dark_hot_count,
+        dark_hot_pixels_mask=dark_hot_mask,
         notes=f"{bias_note}; fixed {hp_bayer.count} raw Bayer hot px (+{hp_bayer.dark_hot_count} Master_Dark >5σ) pre-debayer",
     )

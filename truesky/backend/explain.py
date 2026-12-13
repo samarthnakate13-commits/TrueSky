@@ -57,6 +57,7 @@ def build_explanations(
             cal_details.append(
                 f"Calibration audit (raw -> cal): kept {ca.kept_count}, rem {ca.removed_count}, inv {ca.invented_count}, median flux change {ca.median_flux_change_pct:.2f}%"
             )
+            cal_details.append(f"Hot pixels removed — not stars: {ca.excused_hot_pixels_count}")
             if ca.brightness_changed_count > 0:
                 cal_details.append(
                     f"Calibration brightness-changed stars in >20% flat zone: {ca.brightness_changed_in_flat_gt20_count}/{ca.brightness_changed_count}"

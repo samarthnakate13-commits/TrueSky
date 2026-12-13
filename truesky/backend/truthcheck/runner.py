@@ -52,9 +52,20 @@ def run_truth_check(cleaning: CleaningPipelineResult) -> TruthCheckResult:
             cal.calibrated_rgb,
             rms_override=raw_stars.global_rms,
         )
+        stage1_hp_mask: np.ndarray | None = None
+        if cal.bayer_hot_pixels_mask is not None and cal.dark_hot_pixels_mask is not None:
+            stage1_hp_mask = cal.bayer_hot_pixels_mask | cal.dark_hot_pixels_mask
+        elif cal.bayer_hot_pixels_mask is not None:
+            stage1_hp_mask = cal.bayer_hot_pixels_mask
+        elif cal.dark_hot_pixels_mask is not None:
+            stage1_hp_mask = cal.dark_hot_pixels_mask
+
         cal_audit = audit_stars(
             before=raw_stars,
             after=cal_stars,
+            hot_pixel_mask=stage1_hp_mask,
+            hot_pixel_max_npix=12,
+            hot_pixel_radius_px=2.0,
             flat_norm_lum=cal.flat_norm_lum,
             match_radius_px=2.0,
         )

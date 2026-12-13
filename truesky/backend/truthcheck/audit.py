@@ -123,21 +123,35 @@ def _split_trail_stars(
     return ~inside, trail_records, fragments
 
 
-def _is_single_pixel_hot_pixel(
+def _is_excused_hot_pixel(
     x: float,
     y: float,
     raw_npix: int,
     hot_pixel_mask: np.ndarray | None,
+    max_npix: int = 2,
+    radius_px: float = 1.5,
 ) -> bool:
-    """Return True only if detection was truly single-pixel (raw_npix <= 2) on a fixed hot pixel."""
-    if hot_pixel_mask is None or raw_npix > 2:
+    """
+    Return True if an unmatched 'before' detection matches a fixed hot-pixel mask
+    within radius_px and has size at most max_npix (Stage 2 uses 2 px for single pixels;
+    Stage 1 allows up to 12 px for debayered 3x3 hot-pixel blobs removed pre-debayer).
+    """
+    if hot_pixel_mask is None or raw_npix > max_npix:
         return False
     h, w = hot_pixel_mask.shape
     ix = int(np.clip(round(x), 0, w - 1))
     iy = int(np.clip(round(y), 0, h - 1))
-    x0, x1 = max(0, ix - 1), min(w, ix + 2)
-    y0, y1 = max(0, iy - 1), min(h, iy + 2)
-    return bool(np.any(hot_pixel_mask[y0:y1, x0:x1]))
+    pad = max(1, int(np.ceil(radius_px)))
+    x0, x1 = max(0, ix - pad), min(w, ix + pad + 1)
+    y0, y1 = max(0, iy - pad), min(h, iy + pad + 1)
+    patch = hot_pixel_mask[y0:y1, x0:x1]
+    if not np.any(patch):
+        return False
+    if radius_px <= 1.5:
+        return True
+    pys, pxs = np.nonzero(patch)
+    dists = np.hypot((pxs + x0) - x, (pys + y0) - y)
+    return bool(np.any(dists <= radius_px))
 
 
 def audit_stars(
@@ -147,6 +161,8 @@ def audit_stars(
     hot_pixel_mask: np.ndarray | None = None,
     flat_norm_lum: np.ndarray | None = None,
     match_radius_px: float = 2.0,
+    hot_pixel_max_npix: int = 2,
+    hot_pixel_radius_px: float = 1.5,
 ) -> StarAuditResult:
     """
     Match before and after star lists within 2 px using cKDTree.
@@ -222,7 +238,14 @@ def audit_stars(
     for ib in np.flatnonzero(~matched_b):
         sx, sy = float(bx[ib]), float(by[ib])
         npix_val = int(b_npix[ib])
-        if _is_single_pixel_hot_pixel(sx, sy, npix_val, hot_pixel_mask):
+        if _is_excused_hot_pixel(
+            sx,
+            sy,
+            npix_val,
+            hot_pixel_mask,
+            max_npix=hot_pixel_max_npix,
+            radius_px=hot_pixel_radius_px,
+        ):
             excused_hp_stars.append(
                 StarRecord(
                     x=sx,
