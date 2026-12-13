@@ -1,0 +1,20 @@
+# Astrophotography, image processing, and star verification
+astropy==8.0.3
+numpy==2.5.5
+opencv-python==5.1.0.95
+photutils==3.1.1
+pillow==13.0.0
+rawpy==0.28.0
+scikit-image==0.26.0
+scipy==1.18.1
+sep==1.4.1
+
+# FastAPI backend server & multipart file uploads
+fastapi==0.168.0
+python-multipart==0.0.34
+starlette==1.10.0
+uvicorn==0.56.0
+
+# Automated test suite
+httpx2==2.18.1
+pytest==9.2.0
